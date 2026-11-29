@@ -2,6 +2,7 @@ export type WatchlistMarkerColor = 'none' | 'emerald' | 'amber' | 'rose' | 'sky'
 
 const BAR_SPACING_KEY = 'rm_chart:bar_spacing:v1';
 const MARKERS_KEY = 'rm_chart:watchlist_markers:v1';
+const FRACTALS_VISIBLE_KEY = 'rm_chart:fractals_visible:v1';
 
 const VALID_MARKERS: ReadonlySet<string> = new Set([
   'none',
@@ -29,6 +30,22 @@ export function saveBarSpacing(spacing: number): void {
   } catch {
     // Игнорируем ошибки квоты/приватного режима
   }
+}
+
+export function loadFractalsVisible(): boolean {
+	try {
+		return window.localStorage.getItem(FRACTALS_VISIBLE_KEY) !== 'false';
+	} catch {
+		return true;
+	}
+}
+
+export function saveFractalsVisible(visible: boolean): void {
+	try {
+		window.localStorage.setItem(FRACTALS_VISIBLE_KEY, String(visible));
+	} catch {
+		// Ignore storage errors in quota-limited or private browsing contexts.
+	}
 }
 
 export function loadWatchlistMarkers(): Record<string, WatchlistMarkerColor> {

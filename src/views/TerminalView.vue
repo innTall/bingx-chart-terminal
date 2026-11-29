@@ -26,6 +26,10 @@ import {
 	saveAlertsForSymbol,
 	saveTriggeredAlertEvents,
 } from '../services/storage/alertsStorage';
+import {
+	loadFractalsVisible,
+	saveFractalsVisible,
+} from '../services/storage/terminalStorage';
 import { playAlertSound } from '../utils/alertSound';
 import {
 	clearDrawingsForSymbol,
@@ -56,6 +60,7 @@ const activeTimeframe = ref<Timeframe>('15m');
 const activeSource = ref<DataSourceType>('bingx');
 const activeTool = ref<DrawingToolType>('none');
 const magnetEnabled = ref<boolean>(true);
+const fractalsVisible = ref<boolean>(loadFractalsVisible());
 
 const presets = ref<DrawingPreset[]>(loadDrawingPresets());
 const activePreset = ref<DrawingPreset | null>(null);
@@ -92,6 +97,11 @@ let pricesTimerId: number | null = null;
 let alertPricesTimerId: number | null = null;
 let alertPricePolling = false;
 const previousAlertPrices = new Map<string, number>();
+
+function handleToggleFractals() {
+	fractalsVisible.value = !fractalsVisible.value;
+	saveFractalsVisible(fractalsVisible.value);
+}
 
 function applySymbolPrice(symbol: string, price: number) {
 	const upper = symbol.toUpperCase();
@@ -502,11 +512,13 @@ onBeforeUnmount(() => {
 	<div class="flex h-screen flex-col gap-2 overflow-hidden bg-[#161616] p-2.5 text-slate-100">
 		<TopHeader :active-symbol-label="activeSymbolLabel" :active-timeframe="activeTimeframe"
 			:active-source="activeSource" :active-tool="activeTool" :magnet-enabled="magnetEnabled"
+			:fractals-visible="fractalsVisible"
 			:alert-placing="alertPlacing" :contract-error="contractError" :presets="presets"
 			:active-preset-id="activePreset?.id ?? null" @select-timeframe="activeTimeframe = $event"
 			@select-source="activeSource = $event" @select-tool="alertPlacing = false; activeTool = $event"
 			@select-preset="activePreset = $event" @delete-preset="handleDeletePreset"
 			@toggle-magnet="magnetEnabled = !magnetEnabled" @toggle-alert-placing="handleToggleAlertPlacing"
+			@toggle-fractals="handleToggleFractals"
 			@clear-drawings="handleClearDrawings"
 			:capturing-screenshot="capturingScreenshot" @capture-screenshot="handleCaptureScreenshot" />
 
@@ -521,7 +533,7 @@ onBeforeUnmount(() => {
 		<main class="grid min-h-0 flex-1 grid-cols-1 gap-2.5 md:grid-cols-[1fr_180px]">
 			<section class="flex h-full min-h-0 flex-col">
 				<ChartStage ref="chartStageRef" :candles="candles" :latest-candle="latestCandle" :loading="loadingCandles" :error="candleError"
-					:symbol="activeSymbol" :timeframe="activeTimeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :drawings="drawings"
+					:symbol="activeSymbol" :timeframe="activeTimeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :fractals-visible="fractalsVisible" :drawings="drawings"
 					:active-preset="activePreset" :alerts="alerts" :alert-placing="alertPlacing" @save-preset="handleSavePreset"
 					@update:drawings="handleDrawingsUpdate" @clear-tool="activeTool = 'none'" @create-alert="handleCreateAlert"
 					@update-alert-price="handleUpdateAlertPrice" @delete-alert="deleteAlertById"

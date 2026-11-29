@@ -35,6 +35,7 @@ const props = defineProps<{
 	activePresetId: string | null;
 	alertPlacing: boolean;
 	capturingScreenshot?: boolean;
+	fractalsVisible: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -47,6 +48,7 @@ const emit = defineEmits<{
 	(e: 'toggle-alert-placing'): void;
 	(e: 'capture-screenshot'): void;
 	(e: 'clear-drawings'): void;
+	(e: 'toggle-fractals'): void;
 }>();
 
 const toolbarRef = ref<HTMLElement | null>(null);
@@ -278,6 +280,15 @@ onBeforeUnmount(() => {
 						: 'text-slate-400 hover:bg-neutral-800 hover:text-slate-200'
 						" @click="emit('toggle-magnet')">
 					<Magnet class="h-3.5 w-3.5" />
+				</button>
+
+				<button type="button" title="Toggle Fractal(3) markers" aria-label="Toggle Fractal(3) markers"
+					:aria-pressed="fractalsVisible"
+					class="rounded px-2 py-1 text-[11px] font-semibold transition" :class="fractalsVisible
+						? 'bg-slate-500/20 text-slate-200 ring-1 ring-slate-500/50'
+						: 'text-slate-500 hover:bg-neutral-800 hover:text-slate-300'
+						" @click="emit('toggle-fractals')">
+					F3
 				</button>
 
 				<button type="button" title="Place price alert" aria-label="Place price alert" :aria-pressed="alertPlacing"
