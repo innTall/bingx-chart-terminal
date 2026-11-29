@@ -43,21 +43,29 @@ export function updateDrawingForDrag(
 	mode: DragMode,
 	point: PriceTimePoint,
 	snappedPrice?: number,
-	maxSegmentTime?: number
+	maxEndTime?: number
 ): DrawingObject | null {
 	if (mode.type === 'none') return null;
 	if (drawing.id !== mode.id) return null;
 
 	switch (mode.type) {
 		case 'draft-rect':
-			return { ...drawing, end: point };
+			return {
+				...drawing,
+				end: {
+					time: (maxEndTime === undefined
+						? Number(point.time)
+						: Math.min(Number(point.time), maxEndTime)) as UTCTimestamp,
+					price: point.price,
+				},
+			};
 		case 'draft-segment':
 			return {
 				...drawing,
 				end: {
-					time: (maxSegmentTime === undefined
+					time: (maxEndTime === undefined
 						? Number(point.time)
-						: Math.min(Number(point.time), maxSegmentTime)) as UTCTimestamp,
+						: Math.min(Number(point.time), maxEndTime)) as UTCTimestamp,
 					price: mode.start.price,
 				},
 			};
@@ -65,15 +73,20 @@ export function updateDrawingForDrag(
 			if (!drawing.end) return null;
 			return {
 				...drawing,
-				end: { time: point.time, price: drawing.end.price },
+				end: {
+					time: (maxEndTime === undefined
+						? Number(point.time)
+						: Math.min(Number(point.time), maxEndTime)) as UTCTimestamp,
+					price: drawing.end.price,
+				},
 			};
 		case 'resize-segment-end':
 			return {
 				...drawing,
 				end: {
-					time: (maxSegmentTime === undefined
+					time: (maxEndTime === undefined
 						? Number(point.time)
-						: Math.min(Number(point.time), maxSegmentTime)) as UTCTimestamp,
+						: Math.min(Number(point.time), maxEndTime)) as UTCTimestamp,
 					price: drawing.start.price,
 				},
 			};
@@ -132,15 +145,24 @@ export function updateDrawingForDrag(
 				},
 			};
 		case 'move-ray':
+			const rayIsSnapped = snappedPrice !== undefined;
 			return {
 				...drawing,
 				start: {
-					time: boundedTime(Number(point.time) + mode.offsetTime),
-					price: point.price + mode.offsetPrice,
+					time: boundedTime(
+						rayIsSnapped ? Number(point.time) : Number(point.time) + mode.offsetTime
+					),
+					price: rayIsSnapped ? snappedPrice : point.price + mode.offsetPrice,
 				},
 			};
 		case 'move-rect': {
-			const dt = Number(point.time) - Number(mode.anchor.time);
+			const requestedDt = Number(point.time) - Number(mode.anchor.time);
+			const maxDt =
+				maxEndTime === undefined
+					? Number.POSITIVE_INFINITY
+					: maxEndTime -
+						Math.max(Number(mode.origStart.time), Number(mode.origEnd.time));
+			const dt = Math.min(requestedDt, maxDt);
 			const dp = point.price - mode.anchor.price;
 			return {
 				...drawing,
@@ -161,7 +183,7 @@ export function updateDrawingForDrag(
 				Number(mode.origEnd.time) - Number(mode.origStart.time)
 			);
 			const maxStartTime =
-				maxSegmentTime === undefined ? Number.POSITIVE_INFINITY : maxSegmentTime - spanSec;
+				maxEndTime === undefined ? Number.POSITIVE_INFINITY : maxEndTime - spanSec;
 			const startTime = Math.min(
 				boundedTime(Number(mode.origStart.time) + dt),
 				maxStartTime

@@ -69,6 +69,7 @@ const pendingFiboStart = ref<{
 } | null>(null);
 
 let dragState: DragMode = { type: 'none' };
+let dragDidMove = false;
 let rafId: number | null = null;
 
 const recentCandles = computed(() =>
@@ -96,7 +97,7 @@ function canEditDrawing(drawing: DrawingObject): boolean {
 	return TIMEFRAME_SECONDS[props.timeframe] >= TIMEFRAME_SECONDS[drawing.sourceTimeframe];
 }
 
-function findMatchingLtfWickTime(drawing: DrawingObject): UTCTimestamp | null {
+function findMatchingLtfAnchorTime(drawing: DrawingObject): UTCTimestamp | null {
 	const sourceTimeframe = drawing.sourceTimeframe;
 	if (
 		!sourceTimeframe ||
@@ -109,9 +110,7 @@ function findMatchingLtfWickTime(drawing: DrawingObject): UTCTimestamp | null {
 	const startTime = Number(drawing.start.time);
 	const firstLoadedTime = props.candles[0]?.time;
 	const startPrecedesLoadedCandles =
-		drawing.kind === 'segment' &&
-		firstLoadedTime !== undefined &&
-		startTime < firstLoadedTime;
+		firstLoadedTime !== undefined && startTime < firstLoadedTime;
 	const windowEnd = startPrecedesLoadedCandles
 		? Number.POSITIVE_INFINITY
 		: startTime + TIMEFRAME_SECONDS[sourceTimeframe];
@@ -130,7 +129,8 @@ function findMatchingLtfWickTime(drawing: DrawingObject): UTCTimestamp | null {
 		if (candle.time < searchStartTime || candle.time >= windowEnd) continue;
 		if (
 			Math.abs(candle.high - drawing.start.price) <= priceTolerance ||
-			Math.abs(candle.low - drawing.start.price) <= priceTolerance
+			Math.abs(candle.low - drawing.start.price) <= priceTolerance ||
+			Math.abs(candle.close - drawing.start.price) <= priceTolerance
 		) {
 			if (matchingTime === null || candle.time < matchingTime) {
 				matchingTime = candle.time;
@@ -274,13 +274,17 @@ function pickRawPoint(event: PointerEvent): PriceTimePoint | null {
 	if (rawPrice === null || !Number.isFinite(rawPrice)) return null;
 
 	const rawTime = xToTime(coords.x);
-	const isSegmentInteraction =
+	const isRightEdgeInteraction =
 		props.activeTool === 'segment' ||
+		props.activeTool === 'rectangle' ||
 		dragState.type === 'draft-segment' ||
+		dragState.type === 'draft-rect' ||
 		dragState.type === 'resize-segment-end' ||
-		dragState.type === 'move-segment';
+		dragState.type === 'resize-rect-end' ||
+		dragState.type === 'move-segment' ||
+		dragState.type === 'move-rect';
 	const lastCandle = props.candles[props.candles.length - 1];
-	if (isSegmentInteraction && lastCandle) {
+	if (isRightEdgeInteraction && lastCandle) {
 		const lastX = timeToCoordinate(props.chart, lastCandle.time);
 		const barSpacing = props.chart?.timeScale().options().barSpacing;
 		if (lastX !== null && coords.x > lastX && typeof barSpacing === 'number' && barSpacing > 0) {
@@ -456,6 +460,7 @@ function handleOverlayPointerDown(event: PointerEvent) {
 		};
 		selectedId.value = id;
 		commitDrawings([...props.drawings, nextItem]);
+		dragDidMove = false;
 		dragState = { type: 'draft-rect', id, start: point };
 		(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
 		return;
@@ -475,6 +480,7 @@ function handleOverlayPointerDown(event: PointerEvent) {
 		};
 		selectedId.value = id;
 		commitDrawings([...props.drawings, nextItem]);
+		dragDidMove = false;
 		dragState = { type: 'draft-segment', id, start: point };
 		(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
 	}
@@ -500,6 +506,7 @@ function handleShapePointerDown(event: PointerEvent, item: DrawingObject) {
 	if (!point) return;
 
 	if (targetItem.kind === 'ray') {
+		dragDidMove = false;
 		dragState = {
 			type: 'move-ray',
 			id: targetItem.id,
@@ -510,6 +517,7 @@ function handleShapePointerDown(event: PointerEvent, item: DrawingObject) {
 		(targetItem.kind === 'rectangle' || targetItem.kind === 'fibo') &&
 		targetItem.end
 	) {
+		dragDidMove = false;
 		dragState = {
 			type: 'move-rect',
 			id: targetItem.id,
@@ -519,6 +527,7 @@ function handleShapePointerDown(event: PointerEvent, item: DrawingObject) {
 		};
 	} else if (targetItem.kind === 'segment') {
 		const endPt = targetItem.end ?? targetItem.start;
+		dragDidMove = false;
 		dragState = {
 			type: 'move-segment',
 			id: targetItem.id,
@@ -582,6 +591,7 @@ function handleRectRightEdgePointerDown(event: PointerEvent, item: DrawingObject
 	event.stopPropagation();
 	if (!canEditDrawing(item)) return;
 	selectedId.value = item.id;
+	dragDidMove = false;
 	dragState = { type: 'resize-rect-end', id: item.id };
 	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
 }
@@ -631,6 +641,8 @@ function handlePointerMove(event: PointerEvent) {
 		syncChartCrosshair(event);
 		return;
 	}
+
+	dragDidMove = true;
 
 	if (dragState.type === 'draft-rect') {
 		const point = pickPoint(event, true);
@@ -691,7 +703,7 @@ function handlePointerMove(event: PointerEvent) {
 	if (dragState.type === 'move-ray') {
 		const point = pickPoint(event, true);
 		if (!point) return;
-		applyDragUpdate(point);
+		applyDragUpdate(point, magnetTarget.value?.price);
 		return;
 	}
 
@@ -713,22 +725,34 @@ function handlePointerMove(event: PointerEvent) {
 function applyDragUpdate(point: PriceTimePoint, snappedPrice?: number) {
 	const mode = dragState;
 	const lastCandle = props.candles[props.candles.length - 1];
-	const maxSegmentTime = lastCandle
+	const maxEndTime = lastCandle
 		? lastCandle.time + TIMEFRAME_SECONDS[props.timeframe] * 5
 		: undefined;
 	commitDrawings(
 		props.drawings.map(
 			(drawing) =>
-				updateDrawingForDrag(drawing, mode, point, snappedPrice, maxSegmentTime) ?? drawing
+				updateDrawingForDrag(drawing, mode, point, snappedPrice, maxEndTime) ?? drawing
 		)
 	);
 }
 
-function handlePointerUp() {
+function handlePointerUp(event: PointerEvent) {
+	const mode = dragState;
+	if (event.type === 'pointerup' && dragDidMove) {
+		const usesMagnet = mode.type === 'move-ray' || mode.type === 'draft-rect' || mode.type === 'resize-rect-end';
+		const point = pickPoint(event, usesMagnet);
+		if (point) {
+			applyDragUpdate(
+				point,
+				mode.type === 'move-ray' ? magnetTarget.value?.price : undefined
+			);
+		}
+	}
 	if (dragState.type === 'draft-rect' || dragState.type === 'draft-segment') {
 		emit('clear-tool');
 	}
 	dragState = { type: 'none' };
+	dragDidMove = false;
 	buySellResizeGuideY.value = null;
 	clearMagnetTarget();
 }
@@ -810,7 +834,7 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 		leftEdge: 0,
 		rightEdge: Math.max(0, paneWidth),
 		projectedStartTime: (drawing) =>
-			findMatchingLtfWickTime(drawing) ?? drawing.start.time,
+			findMatchingLtfAnchorTime(drawing) ?? drawing.start.time,
 		segmentStartX: getSegmentStartX,
 		segmentEndX: getSegmentEndX,
 		buySellStartX: getBuySellX,
