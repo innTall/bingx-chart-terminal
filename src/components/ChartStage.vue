@@ -3,15 +3,11 @@ import {
 	CandlestickSeries,
 	ColorType,
 	createChart,
-	createSeriesMarkers,
 	CrosshairMode,
 	type AutoscaleInfoProvider,
 	type IChartApi,
 	type ISeriesApi,
-	type ISeriesMarkersPluginApi,
 	type LogicalRange,
-	type SeriesMarker,
-	type Time,
 	type UTCTimestamp,
 } from 'lightweight-charts';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -27,6 +23,7 @@ import { captureChartAreaBlob, type AlertBadgeSnapshot } from '../utils/captureC
 import { fromChartTimestamp, toChartTimestamp } from '../utils/chartCoordinates';
 import { formatCompactPrice } from '../utils/priceFormatting';
 import { calculateFractals } from '../utils/fractals';
+import { FractalTrianglePrimitive } from '../utils/fractalTrianglePrimitive';
 
 interface VisibleBounds {
 	minLow: number;
@@ -49,9 +46,9 @@ const VERTICAL_SCALE_CONFIG = {
 };
 
 const PRICE_MAX_CHARS = 7;
-const FRACTAL_MARKER_STYLE = {
-	color: '#252525',
-	size: 1,
+const FRACTAL_TRIANGLE_STYLE = {
+	color: '#9ca3af',
+	size: 6,
 } as const;
 
 const props = defineProps<{
@@ -68,6 +65,8 @@ const props = defineProps<{
 	alerts: readonly PriceAlert[];
 	alertPlacing: boolean;
 	fractalsVisible: boolean;
+	fractalMarkerSize?: number;
+	fractalMarkerColor?: string;
 }>();
 
 const emit = defineEmits<{
@@ -88,7 +87,7 @@ const drawingsOverlayRef = ref<InstanceType<typeof ChartDrawingsOverlay> | null>
 
 let chart: IChartApi | null = null;
 let series: ISeriesApi<'Candlestick'> | null = null;
-let fractalMarkers: ISeriesMarkersPluginApi<Time> | null = null;
+let fractalPrimitive: FractalTrianglePrimitive | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let visibleBounds: VisibleBounds | null = null;
 let spacingSaveTimer: number | null = null;
@@ -207,29 +206,21 @@ function applyCandles(list: Candle[]) {
 	}
 }
 
-function applyFractalMarkers() {
-	if (!fractalMarkers) return;
-	if (!props.fractalsVisible) {
-		fractalMarkers.setMarkers([]);
-		return;
-	}
+function applyFractalTriangles() {
+	if (!fractalPrimitive) return;
+	fractalPrimitive.setOptions({
+		color: props.fractalMarkerColor ?? FRACTAL_TRIANGLE_STYLE.color,
+		size: props.fractalMarkerSize ?? FRACTAL_TRIANGLE_STYLE.size,
+	});
 
 	const latestTime = props.latestCandle?.time;
 	const closedCandles =
 		latestTime === undefined
 			? props.candles
 			: props.candles.filter((candle) => candle.time !== latestTime);
-	const markers: SeriesMarker<Time>[] = calculateFractals(closedCandles).map(
-		(fractal) => ({
-			time: toChartTimestamp(fractal.time),
-			position: fractal.type === 'high' ? 'aboveBar' : 'belowBar',
-			color: FRACTAL_MARKER_STYLE.color,
-			shape: fractal.type === 'high' ? 'circle' : 'circle',
-			size: FRACTAL_MARKER_STYLE.size,
-		})
+	fractalPrimitive.setFractals(
+		props.fractalsVisible ? calculateFractals(closedCandles) : []
 	);
-
-	fractalMarkers.setMarkers(markers);
 }
 
 function formatPrice(val: number): string {
@@ -325,10 +316,11 @@ onMounted(() => {
 
 	chartRef.value = chart;
 	seriesRef.value = series;
-	fractalMarkers = createSeriesMarkers(series);
+	fractalPrimitive = new FractalTrianglePrimitive(FRACTAL_TRIANGLE_STYLE);
+	series.attachPrimitive(fractalPrimitive);
 
 	applyCandles(props.candles);
-	applyFractalMarkers();
+	applyFractalTriangles();
 
 	chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
 		refreshBoundsOnly();
@@ -406,8 +398,15 @@ watch(
 );
 
 watch(
-	() => [props.candles, props.latestCandle, props.fractalsVisible] as const,
-	applyFractalMarkers,
+	() =>
+		[
+			props.candles,
+			props.latestCandle,
+			props.fractalsVisible,
+			props.fractalMarkerSize,
+			props.fractalMarkerColor,
+		] as const,
+	applyFractalTriangles,
 	{ deep: false }
 );
 
@@ -418,10 +417,13 @@ onBeforeUnmount(() => {
 	}
 	resizeObserver?.disconnect();
 	resizeObserver = null;
+	if (series && fractalPrimitive) {
+		series.detachPrimitive(fractalPrimitive);
+	}
+	fractalPrimitive = null;
 	chart?.remove();
 	chart = null;
 	series = null;
-	fractalMarkers = null;
 	chartRef.value = null;
 	seriesRef.value = null;
 });

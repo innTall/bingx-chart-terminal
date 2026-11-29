@@ -5,6 +5,7 @@ export type FractalType = 'high' | 'low';
 export interface Fractal {
 	time: number;
 	type: FractalType;
+	price: number;
 }
 
 export function calculateFractals(candles: readonly Candle[]): Fractal[] {
@@ -17,10 +18,10 @@ export function calculateFractals(candles: readonly Candle[]): Fractal[] {
 		if (!previous || !current || !next) continue;
 
 		if (current.high > previous.high && current.high > next.high) {
-			fractals.push({ time: current.time, type: 'high' });
+			fractals.push({ time: current.time, type: 'high', price: current.high });
 		}
 		if (current.low < previous.low && current.low < next.low) {
-			fractals.push({ time: current.time, type: 'low' });
+			fractals.push({ time: current.time, type: 'low', price: current.low });
 		}
 	}
 
