@@ -53,6 +53,8 @@ const emit = defineEmits<{
 
 const toolbarRef = ref<HTMLElement | null>(null);
 const openMenuKind = ref<DrawingKind | null>(null);
+const clearControlRef = ref<HTMLElement | null>(null);
+const clearPromptOpen = ref(false);
 
 function presetsByKind(kind: DrawingKind): DrawingPreset[] {
 	return props.presets.filter((p) => p.kind === kind);
@@ -92,19 +94,39 @@ function selectFiboDirection(direction: 'up' | 'down') {
 }
 
 function handleDocumentPointerDown(event: PointerEvent) {
-	if (!openMenuKind.value) return;
+	const target = event.target;
+	if (!(target instanceof Node)) return;
+
 	const root = toolbarRef.value;
-	if (root && event.target instanceof Node && !root.contains(event.target)) {
+	if (openMenuKind.value && root && !root.contains(target)) {
 		openMenuKind.value = null;
 	}
+
+	const clearControl = clearControlRef.value;
+	if (clearPromptOpen.value && clearControl && !clearControl.contains(target)) {
+		clearPromptOpen.value = false;
+	}
+}
+
+function handleDocumentKeyDown(event: KeyboardEvent) {
+	if (event.key !== 'Escape') return;
+	openMenuKind.value = null;
+	clearPromptOpen.value = false;
+}
+
+function confirmClearDrawings() {
+	clearPromptOpen.value = false;
+	emit('clear-drawings');
 }
 
 onMounted(() => {
 	document.addEventListener('pointerdown', handleDocumentPointerDown);
+	document.addEventListener('keydown', handleDocumentKeyDown);
 });
 
 onBeforeUnmount(() => {
 	document.removeEventListener('pointerdown', handleDocumentPointerDown);
+	document.removeEventListener('keydown', handleDocumentKeyDown);
 });
 </script>
 
@@ -186,7 +208,7 @@ onBeforeUnmount(() => {
 
 					<!-- Выпадающий список пресетов -->
 					<div v-if="openMenuKind === tool.kind"
-						class="absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-42 overflow-y-auto rounded border border-slate-700 bg-[#161616] py-1 shadow-lg">
+						class="preset-scroll absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-42 overflow-y-auto rounded border border-slate-700 bg-[#161616] py-1 shadow-lg">
 						<div v-if="presetsByKind(tool.kind).length === 0" class="px-2.5 py-1.5 text-[11px] text-slate-500">
 							No saved presets
 						</div>
@@ -235,7 +257,7 @@ onBeforeUnmount(() => {
 						<ChevronDown class="h-3.5 w-3.5" :class="openMenuKind === 'fibo' ? 'rotate-180' : ''" />
 					</button>
 					<div v-if="openMenuKind === 'fibo'"
-						class="absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-42 overflow-y-auto rounded border border-slate-700 bg-[#161616] py-1 shadow-lg">
+						class="preset-scroll absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-42 overflow-y-auto rounded border border-slate-700 bg-[#161616] py-1 shadow-lg">
 						<div v-if="presetsByKind('fibo').length === 0" class="px-2.5 py-1.5 text-[11px] text-slate-500">
 							No saved presets
 						</div>
@@ -299,12 +321,28 @@ onBeforeUnmount(() => {
 					<Bell class="h-3.5 w-3.5" />
 				</button>
 
-				<button type="button" title="Clear all drawings for this symbol"
+				<div ref="clearControlRef" class="relative">
+					<button type="button" title="Clear all drawings for this symbol"
 						aria-label="Clear all drawings for this symbol"
 						class="flex items-center justify-center rounded border border-slate-700/80 bg-neutral-900/80 px-2 py-1 text-slate-400 transition hover:border-rose-700/70 hover:bg-rose-950/40 hover:text-rose-300"
-						@click="emit('clear-drawings')">
+						:aria-expanded="clearPromptOpen" @click="clearPromptOpen = !clearPromptOpen">
 						<Trash2 class="h-3.5 w-3.5" />
-				</button>
+					</button>
+					<div v-if="clearPromptOpen"
+						class="absolute right-0 top-full z-40 mt-1 flex items-center gap-2 whitespace-nowrap rounded border border-slate-700 bg-[#161616] px-2 py-1.5 text-xs shadow-lg">
+						<span class="font-medium text-slate-200">Clear?</span>
+						<button type="button"
+							class="rounded bg-rose-600/80 px-2 py-0.5 font-medium text-white transition hover:bg-rose-500"
+							@click="confirmClearDrawings">
+							Yes
+						</button>
+						<button type="button"
+							class="rounded px-2 py-0.5 font-medium text-slate-300 transition hover:bg-slate-700 hover:text-white"
+							@click="clearPromptOpen = false">
+							No
+						</button>
+					</div>
+				</div>
 
 				<button type="button" title="Send chart screenshot to Telegram" aria-label="Send chart screenshot to Telegram"
 					:disabled="capturingScreenshot"
@@ -327,3 +365,38 @@ onBeforeUnmount(() => {
 		</nav>
 	</header>
 </template>
+
+<style scoped>
+.preset-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: #334155 #020617;
+}
+
+.preset-scroll::-webkit-scrollbar {
+	width: 10px;
+}
+
+.preset-scroll::-webkit-scrollbar-track {
+	background: #161616;
+}
+
+.preset-scroll::-webkit-scrollbar-thumb {
+	background-color: #262626;
+	border-radius: 4px;
+	border: 2px solid #161616;
+}
+
+.preset-scroll::-webkit-scrollbar-thumb:hover {
+	background-color: #334155;
+}
+
+.preset-scroll::-webkit-scrollbar-button {
+	background-color: #020617;
+	color: #64748b;
+	height: 10px;
+}
+
+.preset-scroll::-webkit-scrollbar-button:hover {
+	background-color: #0f172a;
+}
+</style>

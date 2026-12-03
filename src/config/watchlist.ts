@@ -58,7 +58,7 @@ export const WATCHLIST_SYMBOLS: readonly string[] = [
   'LINK-USDT',
   'LTC-USDT',
   'NEAR-USDT',
-  'SEI-USDT',
+  'POL-USDT',
   'SUI-USDT',
   'TAO-USDT',
   'UNI-USDT',
