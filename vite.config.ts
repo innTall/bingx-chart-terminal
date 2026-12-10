@@ -1,10 +1,80 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import vue from '@vitejs/plugin-vue'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
+
+function watchlistFileApi(): Plugin {
+  let watchlistPath = ''
+
+  return {
+    name: 'watchlist-file-api',
+    configResolved(config) {
+      watchlistPath = path.join(config.root, 'watchlist.json')
+    },
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
+        if (pathname !== '/api/watchlist') {
+          next()
+          return
+        }
+
+        response.setHeader('Content-Type', 'application/json; charset=utf-8')
+        if (request.method === 'GET') {
+          try {
+            const contents = await readFile(watchlistPath, 'utf8')
+            response.statusCode = 200
+            response.end(contents)
+          } catch {
+            response.statusCode = 500
+            response.end(JSON.stringify({ error: 'Unable to read watchlist.json' }))
+          }
+          return
+        }
+
+        if (request.method !== 'POST') {
+          response.statusCode = 405
+          response.setHeader('Allow', 'GET, POST')
+          response.end(JSON.stringify({ error: 'Method not allowed' }))
+          return
+        }
+
+        try {
+          const chunks: Buffer[] = []
+          for await (const chunk of request) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+          }
+          const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          if (
+            !Array.isArray(payload) ||
+            !payload.every((symbol) => typeof symbol === 'string' && symbol.trim().length > 0)
+          ) {
+            response.statusCode = 400
+            response.end(JSON.stringify({ error: 'Expected an array of non-empty symbol strings' }))
+            return
+          }
+
+          await writeFile(watchlistPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+          response.statusCode = 200
+          response.end(JSON.stringify({ ok: true }))
+        } catch (error) {
+          if (error instanceof SyntaxError) {
+            response.statusCode = 400
+            response.end(JSON.stringify({ error: 'Invalid JSON payload' }))
+            return
+          }
+          response.statusCode = 500
+          response.end(JSON.stringify({ error: 'Unable to write watchlist.json' }))
+        }
+      })
+    },
+  }
+}
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
+  plugins: [watchlistFileApi(), vue(), tailwindcss()],
   server: {
     host: '127.0.0.1',
     port: 5174,

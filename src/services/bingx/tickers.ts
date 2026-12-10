@@ -1,4 +1,4 @@
-import { toDisplaySymbol, WATCHLIST_SYMBOLS } from '../../config/watchlist';
+import { toDisplaySymbol } from '../../config/watchlist';
 import { bingxGet } from './http';
 
 export interface MarketSymbolItem {
@@ -17,7 +17,7 @@ function toOptionalPositiveNumber(value: unknown): number | null {
 }
 
 export async function fetchBingxContracts(
-  symbols: readonly string[] = WATCHLIST_SYMBOLS,
+  symbols: readonly string[],
   signal?: AbortSignal
 ): Promise<MarketSymbolItem[]> {
   const filterSet = new Set(symbols.map((s) => s.trim().toUpperCase()));
@@ -74,7 +74,7 @@ export async function fetchBingxContracts(
 
 /** Загружает актуальные цены по списку символов */
 export async function fetchBingxPrices(
-  symbols: readonly string[] = WATCHLIST_SYMBOLS,
+  symbols: readonly string[],
   signal?: AbortSignal
 ): Promise<Record<string, number>> {
   const targetSet = new Set(symbols.map((s) => s.trim().toUpperCase()));

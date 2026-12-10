@@ -33,47 +33,17 @@ export const BINGX_CONFIG: BingxConfig = {
   requestTimeoutMs: 8000,
 };
 
-export const WATCHLIST_SYMBOLS: readonly string[] = [
-  'BTC-USDT',
-  'ETH-USDT',
-  'SOL-USDT',
-  'AAVE-USDT',
-  'ADA-USDT',
-  'ALGO-USDT',
-  'ATOM-USDT',
-  'AVAX-USDT',
-  'BCH-USDT',
-  'BNB-USDT',
-  'DASH-USDT',
-  'DOGE-USDT',
-  'DOT-USDT',
-  'ETC-USDT',
-  'FET-USDT',
-  'FIL-USDT',
-  'HYPE-USDT',
-  'INJ-USDT',
-  'JTO-USDT',
-	'JUP-USDT',
-	'LDO-USDT',
-  'LINK-USDT',
-  'LTC-USDT',
-  'NEAR-USDT',
-  'POL-USDT',
-  'SUI-USDT',
-  'TAO-USDT',
-  'UNI-USDT',
-  'WIF-USDT',
-  'WLD-USDT',
-  'XLM-USDT',
-  'XMR-USDT',
-  'XRP-USDT',
-  'ZEC-USDT',
-  'ZRO-USDT',
-];
+export const WATCHLIST_SYMBOLS: readonly string[] = ['BTC-USDT',];
 
 /** Преобразует 'BTC-USDT' в чистое имя 'BTC' для отображения в UI */
 export function toDisplaySymbol(apiSymbol: string): string {
   const normalized = apiSymbol.trim().toUpperCase();
   const dashIndex = normalized.indexOf('-');
   return dashIndex > 0 ? normalized.slice(0, dashIndex) : normalized;
+}
+
+export function normalizeWatchlistSymbol(symbol: string): string | null {
+  const normalized = symbol.trim().toUpperCase();
+  const contractSymbol = normalized.includes('-') ? normalized : `${normalized}-USDT`;
+  return /^[A-Z0-9]+-USDT$/.test(contractSymbol) ? contractSymbol : null;
 }

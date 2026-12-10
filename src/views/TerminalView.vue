@@ -9,6 +9,7 @@ import TopHeader, {
 } from '../components/TopHeader.vue';
 import WatchlistPanel from '../components/WatchlistPanel.vue';
 import {
+	normalizeWatchlistSymbol,
 	toDisplaySymbol,
 	WATCHLIST_SYMBOLS,
 	type Timeframe,
@@ -30,6 +31,7 @@ import {
 	loadFractalsVisible,
 	saveFractalsVisible,
 } from '../services/storage/terminalStorage';
+import { loadWatchlistPrices, saveWatchlistPrices } from '../services/storage/watchlistStorage';
 import { playAlertSound } from '../utils/alertSound';
 import {
 	clearDrawingsForSymbol,
@@ -46,6 +48,8 @@ import type { PriceAlert, TriggeredAlertEvent } from '../types/alerts';
 import type { DrawingObject, DrawingPreset } from '../types/drawings';
 import type { Candle } from '../types/market';
 import { sendScreenshotToTelegram } from '../services/telegram/sendScreenshot';
+
+const WATCHLIST_STORAGE_KEY = 'rm_chart:watchlist:v1';
 
 const symbols = ref<MarketSymbolItem[]>(
 	WATCHLIST_SYMBOLS.map((sym) => ({
@@ -98,6 +102,115 @@ let alertPricesTimerId: number | null = null;
 let alertPricePolling = false;
 const previousAlertPrices = new Map<string, number>();
 
+function parseWatchlist(payload: unknown): string[] | null {
+	if (!Array.isArray(payload)) return null;
+	const normalized: string[] = [];
+	for (const symbol of payload) {
+		if (typeof symbol !== 'string') return null;
+		const cleanSymbol = normalizeWatchlistSymbol(symbol);
+		if (!cleanSymbol) return null;
+		if (!normalized.includes(cleanSymbol)) normalized.push(cleanSymbol);
+	}
+	return normalized;
+}
+
+function updateWatchlist(nextSymbols: string[], persistToDisk: boolean) {
+	const previousItems = new Map(symbols.value.map((item) => [item.symbol, item]));
+	const cachedPrices = loadWatchlistPrices();
+	symbols.value = nextSymbols.map((symbol) => ({
+		symbol,
+		label: toDisplaySymbol(symbol),
+		price: previousItems.get(symbol)?.price ?? cachedPrices[symbol] ?? null,
+	}));
+	persistWatchlistPrices();
+	try {
+		window.localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(nextSymbols));
+	} catch (error) {
+		console.error('Failed to save watchlist to localStorage', error);
+	}
+	if (persistToDisk) {
+		void fetch('/api/watchlist', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(nextSymbols),
+		})
+			.then((response) => {
+				if (!response.ok) throw new Error(`Watchlist write failed (${response.status})`);
+			})
+			.catch((error: unknown) => {
+				console.error('Failed to persist watchlist.json', error);
+			});
+	}
+}
+
+async function initializeWatchlist() {
+	let savedValue: string | null = null;
+	try {
+		savedValue = window.localStorage.getItem(WATCHLIST_STORAGE_KEY);
+	} catch (error) {
+		console.error('Failed to read watchlist from localStorage', error);
+	}
+
+	if (savedValue !== null) {
+		try {
+			const savedSymbols = parseWatchlist(JSON.parse(savedValue) as unknown);
+			if (savedSymbols) {
+				updateWatchlist(savedSymbols, false);
+				if (savedSymbols.length > 0 && !savedSymbols.includes(activeSymbol.value)) {
+					activeSymbol.value = savedSymbols[0]!;
+				}
+				return;
+			}
+		} catch (error) {
+			console.error('Failed to parse saved watchlist', error);
+		}
+	}
+
+	let initialSymbols: string[] = [...WATCHLIST_SYMBOLS];
+	try {
+		const response = await fetch('/api/watchlist');
+		if (!response.ok) throw new Error(`Watchlist read failed (${response.status})`);
+		const diskSymbols = parseWatchlist((await response.json()) as unknown);
+		if (!diskSymbols) throw new Error('Invalid watchlist.json payload');
+		initialSymbols = diskSymbols;
+	} catch (error) {
+		console.error('Failed to load watchlist.json; using default symbols', error);
+	}
+
+	updateWatchlist(initialSymbols, false);
+	if (initialSymbols.length > 0 && !initialSymbols.includes(activeSymbol.value)) {
+		activeSymbol.value = initialSymbols[0]!;
+	}
+}
+
+function addWatchlistSymbol(rawSymbol: string) {
+	const symbol = normalizeWatchlistSymbol(rawSymbol);
+	if (!symbol || symbols.value.some((item) => item.symbol === symbol)) return;
+	updateWatchlist([...symbols.value.map((item) => item.symbol), symbol], true);
+	void refreshWatchlistPrices([symbol]);
+}
+
+function removeWatchlistSymbol(symbol: string) {
+	const nextSymbols = symbols.value
+		.map((item) => item.symbol)
+		.filter((itemSymbol) => itemSymbol !== symbol);
+	if (nextSymbols.length === symbols.value.length) return;
+	updateWatchlist(nextSymbols, true);
+	if (activeSymbol.value === symbol && nextSymbols.length > 0) {
+		activeSymbol.value = nextSymbols[0]!;
+	}
+}
+
+function persistWatchlistPrices() {
+	const prices: Record<string, number> = {};
+	for (const item of symbols.value) {
+		if (item.price !== null && Number.isFinite(item.price) && item.price > 0) {
+			prices[item.symbol] = item.price;
+		}
+	}
+	saveWatchlistPrices(prices, symbols.value.map((item) => item.symbol));
+}
+
 function handleToggleFractals() {
 	fractalsVisible.value = !fractalsVisible.value;
 	saveFractalsVisible(fractalsVisible.value);
@@ -105,9 +218,14 @@ function handleToggleFractals() {
 
 function applySymbolPrice(symbol: string, price: number) {
 	const upper = symbol.toUpperCase();
-	symbols.value = symbols.value.map((item) =>
-		item.symbol === upper ? { ...item, price } : item
-	);
+	if (!Number.isFinite(price) || price <= 0) return;
+	let changed = false;
+	symbols.value = symbols.value.map((item) => {
+		if (item.symbol !== upper) return item;
+		changed = true;
+		return { ...item, price };
+	});
+	if (changed) persistWatchlistPrices();
 }
 
 function loadDrawings(symbol: string) {
@@ -313,25 +431,20 @@ function handleDeletePreset(presetId: string) {
 	}
 }
 
-async function refreshWatchlistPrices() {
+async function refreshWatchlistPrices(targetSymbols = symbols.value.map((item) => item.symbol)) {
+	if (targetSymbols.length === 0) {
+		persistWatchlistPrices();
+		return;
+	}
 	try {
-		const inactiveSymbols = symbols.value
-			.map((item) => item.symbol)
-			.filter((sym) => sym !== activeSymbol.value);
-
-		const targets =
-			inactiveSymbols.length > 0 ? inactiveSymbols : symbols.value.map((s) => s.symbol);
-		const pricesMap = await fetchBingxPrices(targets);
-
-		if (Object.keys(pricesMap).length === 0) return;
-
+		const pricesMap = await fetchBingxPrices(targetSymbols);
 		symbols.value = symbols.value.map((item) => {
-			if (item.symbol === activeSymbol.value) return item;
 			const nextPrice = pricesMap[item.symbol];
 			return nextPrice !== undefined ? { ...item, price: nextPrice } : item;
 		});
-	} catch {
-		// Фоновое обновление цен не блокирует основной интерфейс
+		persistWatchlistPrices();
+	} catch (error) {
+		console.error('Failed to refresh watchlist prices', error);
 	}
 }
 
@@ -366,11 +479,15 @@ function restartLiveStream(symbol: string, timeframe: Timeframe) {
 
 async function loadContracts() {
 	contractError.value = null;
+	if (symbols.value.length === 0) return;
 
 	try {
 		const items = await fetchBingxContracts(symbols.value.map((s) => s.symbol));
 		if (items.length > 0) {
-			symbols.value = items;
+			const contractsBySymbol = new Map(items.map((item) => [item.symbol, item]));
+			symbols.value = symbols.value.map(
+				(item) => contractsBySymbol.get(item.symbol) ?? item
+			);
 		}
 	} catch (err) {
 		contractError.value =
@@ -457,7 +574,13 @@ async function handleCaptureScreenshot() {
 	}
 }
 
-onMounted(() => {
+onMounted(async () => {
+	try {
+		window.localStorage.removeItem('rm_chart:watchlist_order:v1');
+	} catch (error) {
+		console.error('Failed to remove legacy watchlist order', error);
+	}
+	await initializeWatchlist();
 	void loadContracts();
 	loadDrawings(activeSymbol.value);
 	alerts.value = loadAllAlerts();
@@ -542,7 +665,8 @@ onBeforeUnmount(() => {
 
 			<WatchlistPanel class="h-full min-h-0" :items="symbols" :active-symbol="activeSymbol"
 				:active-alert-symbols="activeAlertSymbols"
-				@select-symbol="activeSymbol = $event" />
+				@select-symbol="activeSymbol = $event" @add-symbol="addWatchlistSymbol"
+				@delete-symbol="removeWatchlistSymbol" />
 		</main>
 
 		<BottomFooter />
