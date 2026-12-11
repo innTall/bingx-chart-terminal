@@ -4,6 +4,61 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 
+function snrSnapshotFileApi(): Plugin {
+  let snapshotPath = ''
+
+  return {
+    name: 'snr-snapshot-file-api',
+    configResolved(config) {
+      snapshotPath = path.resolve(
+        config.root,
+        process.env.SNR_SNAPSHOT_PATH ?? path.join('..', 'bingx_smc_bot', 'snr_snapshot.json'),
+      )
+    },
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
+        if (pathname !== '/api/snr-snapshot') {
+          next()
+          return
+        }
+
+        response.setHeader('Content-Type', 'application/json; charset=utf-8')
+        response.setHeader('Cache-Control', 'no-store')
+        if (request.method !== 'GET') {
+          response.statusCode = 405
+          response.setHeader('Allow', 'GET')
+          response.end(JSON.stringify({ error: 'Method not allowed' }))
+          return
+        }
+
+        try {
+          const contents = await readFile(snapshotPath, 'utf8')
+          response.statusCode = 200
+          response.end(contents)
+        } catch (error) {
+          if (isMissingFile(error)) {
+            response.statusCode = 404
+            response.end(JSON.stringify({ error: 'snr_snapshot.json not found' }))
+            return
+          }
+          response.statusCode = 500
+          response.end(JSON.stringify({ error: 'Unable to read snr_snapshot.json' }))
+        }
+      })
+    },
+  }
+}
+
+function isMissingFile(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'ENOENT'
+  )
+}
+
 function watchlistFileApi(): Plugin {
   let watchlistPath = ''
 
@@ -74,7 +129,7 @@ function watchlistFileApi(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [watchlistFileApi(), vue(), tailwindcss()],
+  plugins: [watchlistFileApi(), snrSnapshotFileApi(), vue(), tailwindcss()],
   server: {
     host: '127.0.0.1',
     port: 5174,

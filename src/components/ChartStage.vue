@@ -18,6 +18,7 @@ import { loadSavedBarSpacing, saveBarSpacing } from '../services/storage/termina
 import ChartDrawingsOverlay from './ChartDrawingsOverlay.vue';
 import type { DrawingToolType } from './TopHeader.vue';
 import type { PriceAlert } from '../types/alerts';
+import type { SnrSnapshot } from '../types/snrSnapshot';
 import ChartAlertsOverlay from './ChartAlertsOverlay.vue';
 import { captureChartAreaBlob, type AlertBadgeSnapshot } from '../utils/captureChart';
 import { fromChartTimestamp, toChartTimestamp } from '../utils/chartCoordinates';
@@ -54,6 +55,7 @@ const FRACTAL_TRIANGLE_STYLE = {
 const props = defineProps<{
 	candles: Candle[];
 	latestCandle?: Candle | null;
+	snrSnapshot: SnrSnapshot | null;
 	loading: boolean;
 	error: string | null;
 	symbol: string;
@@ -436,8 +438,8 @@ onBeforeUnmount(() => {
 		<div v-if="hoveredCandle"
 			class="pointer-events-none absolute left-2.5 top-2 z-20 flex flex-wrap items-center gap-2 rounded bg-[#161616]/85 px-2 py-1 font-mono text-[11px] text-slate-300">
 			<span>O <strong class="font-normal text-slate-100">{{ formatPrice(hoveredCandle.open) }}</strong></span>
-			<span>H <strong class="font-normal text-emerald-400">{{ formatPrice(hoveredCandle.high) }}</strong></span>
-			<span>L <strong class="font-normal text-rose-400">{{ formatPrice(hoveredCandle.low) }}</strong></span>
+			<span>H <strong class="font-normal text-emerald-600">{{ formatPrice(hoveredCandle.high) }}</strong></span>
+			<span>L <strong class="font-normal text-rose-600">{{ formatPrice(hoveredCandle.low) }}</strong></span>
 			<span>C <strong class="font-normal text-slate-100">{{ formatPrice(hoveredCandle.close) }}</strong></span>
 		</div>
 
@@ -454,6 +456,7 @@ onBeforeUnmount(() => {
 		<div ref="containerRef" class="h-full min-h-0 w-full flex-1" />
 
 		<ChartDrawingsOverlay ref="drawingsOverlayRef" :chart="chartRef" :series="seriesRef" :candles="candles"
+			:latest-candle="latestCandle ?? null" :snr-snapshot="snrSnapshot"
 			:symbol="symbol" :timeframe="timeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :drawings="drawings"
 			:active-preset="activePreset ?? null" @save-preset="emit('save-preset', $event)"
 			@update:drawings="emit('update:drawings', $event)" @clear-tool="emit('clear-tool')" />

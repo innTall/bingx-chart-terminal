@@ -18,6 +18,7 @@ import {
 	type PriceTimePoint,
 } from '../types/drawings';
 import type { Candle } from '../types/market';
+import type { SnrSnapshot, SnrSnapshotCandle } from '../types/snrSnapshot';
 import {
 	MAGNET_CONFIG,
 	resolveMagnetState,
@@ -42,6 +43,8 @@ const props = defineProps<{
 	chart: IChartApi | null;
 	series: ISeriesApi<'Candlestick'> | null;
 	candles: readonly Candle[];
+	latestCandle: Candle | null;
+	snrSnapshot: SnrSnapshot | null;
 	symbol: string;
 	timeframe: Timeframe;
 	activeTool: DrawingToolType;
@@ -72,6 +75,16 @@ let dragState: DragMode = { type: 'none' };
 let dragDidMove = false;
 let rafId: number | null = null;
 
+interface SnapshotCandleHighlight {
+	id: string;
+	kind: 'snr' | 'origin';
+	x: number;
+	top: number;
+	height: number;
+	width: number;
+	color: string;
+}
+
 const recentCandles = computed(() =>
 	props.candles.length > MAGNET_CONFIG.recentCandleLimit
 		? props.candles.slice(-MAGNET_CONFIG.recentCandleLimit)
@@ -81,6 +94,114 @@ const recentCandles = computed(() =>
 const plotWidth = computed(() => {
 	void renderTick.value;
 	return props.chart?.timeScale().width() ?? overlayRef.value?.clientWidth ?? 0;
+});
+
+const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
+	void renderTick.value;
+	const snapshot = props.snrSnapshot;
+	if (
+		!snapshot ||
+		snapshot.symbol !== props.symbol ||
+		snapshot.timeframe !== props.timeframe ||
+		snapshot.selected.length === 0
+	) {
+		return [];
+	}
+
+	const lastCandle = props.candles[props.candles.length - 1];
+	const latestIsChartTail =
+		!!props.latestCandle &&
+		!!lastCandle &&
+		props.latestCandle.time === lastCandle.time;
+	const closedCandles =
+		snapshot.unclosed_candle_excluded && latestIsChartTail
+			? props.candles.slice(0, -1)
+			: props.candles;
+	const barSpacing = props.chart?.timeScale().options().barSpacing;
+	const highlightWidth =
+		typeof barSpacing === 'number' && Number.isFinite(barSpacing)
+			? Math.min(barSpacing, 20, Math.max(1, barSpacing * 0.8))
+			: 8;
+	const highlights: SnapshotCandleHighlight[] = [];
+
+	function resolveCandle(reference: SnrSnapshotCandle): Candle | null {
+		if (reference.timestamp !== null) {
+			const targetTime = toUnixSeconds(reference.timestamp);
+			const match = props.candles.find(
+				(candle) => toUnixSeconds(candle.time) === targetTime,
+			);
+			if (match) return match;
+		}
+
+		if (reference.closed_index === null) return null;
+		const index = closedCandles.length + reference.closed_index;
+		return index >= 0 ? closedCandles[index] ?? null : null;
+	}
+
+	function addHighlight(
+		id: string,
+		kind: SnapshotCandleHighlight['kind'],
+		reference: SnrSnapshotCandle,
+		color: string,
+	) {
+		const candle = resolveCandle(reference);
+		if (!candle) return;
+		const x = timeToX(candle.time as UTCTimestamp);
+		const openY = priceToY(candle.open);
+		const closeY = priceToY(candle.close);
+		if (
+			x === null ||
+			openY === null ||
+			closeY === null ||
+			!Number.isFinite(openY) ||
+			!Number.isFinite(closeY)
+		) {
+			return;
+		}
+
+		const top = Math.min(openY, closeY);
+		highlights.push({
+			id,
+			kind,
+			x,
+			top,
+			height: Math.max(Math.abs(closeY - openY), 1),
+			width: highlightWidth,
+			color,
+		});
+	}
+
+	for (const [selectedIndex, selected] of snapshot.selected.entries()) {
+		const snrColor = selected.snr_candles.color === 'blue' ? '#2563eb' : '#dc2626';
+		addHighlight(
+			`${selectedIndex}-kl-left`,
+			'snr',
+			selected.snr_candles.kl_left,
+			snrColor,
+		);
+		addHighlight(
+			`${selectedIndex}-kl-right`,
+			'snr',
+			selected.snr_candles.kl_right,
+			snrColor,
+		);
+		addHighlight(
+			`${selectedIndex}-formation`,
+			'snr',
+			selected.snr_candles.formation,
+			snrColor,
+		);
+		if (selected.origin_candle) {
+			addHighlight(
+				`${selectedIndex}-origin`,
+				'origin',
+				selected.origin_candle,
+				selected.origin_candle.color === 'gray' ? '#9ca3af' : '#eab308',
+			);
+		}
+	}
+
+	return highlights;
 });
 
 const selectedDrawing = computed(
@@ -95,6 +216,10 @@ function canEditDrawing(drawing: DrawingObject): boolean {
 	}
 	if (!drawing.sourceTimeframe) return true;
 	return TIMEFRAME_SECONDS[props.timeframe] >= TIMEFRAME_SECONDS[drawing.sourceTimeframe];
+}
+
+function toUnixSeconds(timestamp: number): number {
+	return Math.abs(timestamp) >= 100_000_000_000 ? timestamp / 1000 : timestamp;
 }
 
 function findMatchingLtfAnchorTime(drawing: DrawingObject): UTCTimestamp | null {
@@ -914,6 +1039,12 @@ onBeforeUnmount(() => {
 			:class="activeTool !== 'none' ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'"
 			@pointerdown="handleOverlayPointerDown" @pointermove="handlePointerMove" @pointerup="handlePointerUp"
 			@pointercancel="handlePointerUp" @pointerleave="clearChartCrosshair">
+			<g v-for="highlight in snapshotHighlights" :key="highlight.id" class="pointer-events-none">
+				<rect :x="highlight.x - highlight.width / 2" :y="highlight.top"
+					:width="highlight.width" :height="highlight.height" rx="1"
+					:fill="highlight.color" :fill-opacity="highlight.kind === 'snr' ? 1 : 0.60" />
+			</g>
+
 			<g v-for="shape in computedShapes" :key="shape.item.id" class="pointer-events-auto cursor-move">
 				<RayDrawing v-if="shape.kind === 'ray'" :item="shape.item" :x1="shape.x1" :y1="shape.y1" :x2="shape.x2"
 					:y2="shape.y2" @shape-pointer-down="handleShapePointerDown" :focused="focusedId === shape.item.id"/>

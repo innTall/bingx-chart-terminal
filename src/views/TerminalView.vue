@@ -47,6 +47,8 @@ import {
 import type { PriceAlert, TriggeredAlertEvent } from '../types/alerts';
 import type { DrawingObject, DrawingPreset } from '../types/drawings';
 import type { Candle } from '../types/market';
+import type { SnrSnapshot } from '../types/snrSnapshot';
+import { fetchSnrSnapshot } from '../services/snr/snapshot';
 import { sendScreenshotToTelegram } from '../services/telegram/sendScreenshot';
 
 const WATCHLIST_STORAGE_KEY = 'rm_chart:watchlist:v1';
@@ -76,6 +78,7 @@ const triggeredAlerts = ref<TriggeredAlertEvent[]>([]);
 
 const candles = ref<Candle[]>([]);
 const latestCandle = ref<Candle | null>(null);
+const snrSnapshot = ref<SnrSnapshot | null>(null);
 const loadingCandles = ref<boolean>(false);
 const candleError = ref<string | null>(null);
 const contractError = ref<string | null>(null);
@@ -99,7 +102,9 @@ let activeAbortController: AbortController | null = null;
 let liveSub: LiveKlineSubscription | null = null;
 let pricesTimerId: number | null = null;
 let alertPricesTimerId: number | null = null;
+let snrSnapshotTimerId: number | null = null;
 let alertPricePolling = false;
+let snrSnapshotPolling = false;
 const previousAlertPrices = new Map<string, number>();
 
 function parseWatchlist(payload: unknown): string[] | null {
@@ -396,6 +401,18 @@ async function pollActiveAlertPrices() {
 	}
 }
 
+async function refreshSnrSnapshot() {
+	if (snrSnapshotPolling) return;
+	snrSnapshotPolling = true;
+	try {
+		snrSnapshot.value = await fetchSnrSnapshot();
+	} catch (error) {
+		console.error('Failed to load snr_snapshot.json', error);
+	} finally {
+		snrSnapshotPolling = false;
+	}
+}
+
 function handleSavePreset(drawing: DrawingObject) {
 	if (drawing.kind === 'buy_sell') return;
 	const customText = drawing.style.label.trim();
@@ -597,9 +614,13 @@ onMounted(async () => {
 	void loadCandles(activeSymbol.value, activeTimeframe.value);
 	void refreshWatchlistPrices();
 	void pollActiveAlertPrices();
+	void refreshSnrSnapshot();
 
 	pricesTimerId = window.setInterval(() => {
 		void refreshWatchlistPrices();
+	}, 5000);
+	snrSnapshotTimerId = window.setInterval(() => {
+		void refreshSnrSnapshot();
 	}, 5000);
 	alertPricesTimerId = window.setInterval(() => {
 		void pollActiveAlertPrices();
@@ -628,6 +649,10 @@ onBeforeUnmount(() => {
 		window.clearInterval(alertPricesTimerId);
 		alertPricesTimerId = null;
 	}
+	if (snrSnapshotTimerId !== null) {
+		window.clearInterval(snrSnapshotTimerId);
+		snrSnapshotTimerId = null;
+	}
 });
 </script>
 
@@ -655,7 +680,7 @@ onBeforeUnmount(() => {
 
 		<main class="grid min-h-0 flex-1 grid-cols-1 gap-2.5 md:grid-cols-[1fr_180px]">
 			<section class="flex h-full min-h-0 flex-col">
-				<ChartStage ref="chartStageRef" :candles="candles" :latest-candle="latestCandle" :loading="loadingCandles" :error="candleError"
+				<ChartStage ref="chartStageRef" :candles="candles" :latest-candle="latestCandle" :snr-snapshot="snrSnapshot" :loading="loadingCandles" :error="candleError"
 					:symbol="activeSymbol" :timeframe="activeTimeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :fractals-visible="fractalsVisible" :drawings="drawings"
 					:active-preset="activePreset" :alerts="alerts" :alert-placing="alertPlacing" @save-preset="handleSavePreset"
 					@update:drawings="handleDrawingsUpdate" @clear-tool="activeTool = 'none'" @create-alert="handleCreateAlert"
