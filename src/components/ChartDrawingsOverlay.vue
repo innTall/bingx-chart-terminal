@@ -85,6 +85,15 @@ interface SnapshotCandleHighlight {
 	color: string;
 }
 
+interface SnrPriceGuide {
+	id: 'entry' | 'stop-loss';
+	x1: number;
+	x2: number;
+	y: number;
+	color: string;
+	label: string;
+}
+
 const recentCandles = computed(() =>
 	props.candles.length > MAGNET_CONFIG.recentCandleLimit
 		? props.candles.slice(-MAGNET_CONFIG.recentCandleLimit)
@@ -96,8 +105,7 @@ const plotWidth = computed(() => {
 	return props.chart?.timeScale().width() ?? overlayRef.value?.clientWidth ?? 0;
 });
 
-const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
-	void renderTick.value;
+const activeSnrSelection = computed(() => {
 	const snapshot = props.snrSnapshot;
 	if (
 		!snapshot ||
@@ -105,18 +113,37 @@ const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
 		snapshot.timeframe !== props.timeframe ||
 		snapshot.selected.length === 0
 	) {
-		return [];
+		return null;
 	}
 
-	const lastCandle = props.candles[props.candles.length - 1];
-	const latestIsChartTail =
-		!!props.latestCandle &&
-		!!lastCandle &&
-		props.latestCandle.time === lastCandle.time;
-	const closedCandles =
-		snapshot.unclosed_candle_excluded && latestIsChartTail
-			? props.candles.slice(0, -1)
-			: props.candles;
+	let selected = snapshot.selected[snapshot.selected.length - 1]!;
+	let smallestCandlesAgo = Number.POSITIVE_INFINITY;
+	let hasNumericCandlesAgo = false;
+	for (const item of snapshot.selected) {
+		if (typeof item.candles_ago !== 'number' || !Number.isFinite(item.candles_ago)) {
+			continue;
+		}
+		if (!hasNumericCandlesAgo || item.candles_ago <= smallestCandlesAgo) {
+			selected = item;
+			smallestCandlesAgo = item.candles_ago;
+			hasNumericCandlesAgo = true;
+		}
+	}
+	return selected;
+});
+
+const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
+	void renderTick.value;
+	const snapshot = props.snrSnapshot;
+	const selected = activeSnrSelection.value;
+	if (
+		!snapshot ||
+		!selected
+	) {
+		return [];
+	}
+	const activeSnapshot = snapshot;
+
 	const barSpacing = props.chart?.timeScale().options().barSpacing;
 	const highlightWidth =
 		typeof barSpacing === 'number' && Number.isFinite(barSpacing)
@@ -124,27 +151,13 @@ const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
 			: 8;
 	const highlights: SnapshotCandleHighlight[] = [];
 
-	function resolveCandle(reference: SnrSnapshotCandle): Candle | null {
-		if (reference.timestamp !== null) {
-			const targetTime = toUnixSeconds(reference.timestamp);
-			const match = props.candles.find(
-				(candle) => toUnixSeconds(candle.time) === targetTime,
-			);
-			if (match) return match;
-		}
-
-		if (reference.closed_index === null) return null;
-		const index = closedCandles.length + reference.closed_index;
-		return index >= 0 ? closedCandles[index] ?? null : null;
-	}
-
 	function addHighlight(
 		id: string,
 		kind: SnapshotCandleHighlight['kind'],
 		reference: SnrSnapshotCandle,
 		color: string,
 	) {
-		const candle = resolveCandle(reference);
+		const candle = resolveSnrCandle(reference, activeSnapshot);
 		if (!candle) return;
 		const x = timeToX(candle.time as UTCTimestamp);
 		const openY = priceToY(candle.open);
@@ -171,37 +184,64 @@ const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
 		});
 	}
 
-	for (const [selectedIndex, selected] of snapshot.selected.entries()) {
-		const snrColor = selected.snr_candles.color === 'blue' ? '#2563eb' : '#dc2626';
+	const snrColor = selected.snr_candles.color === 'blue' ? '#2563eb' : '#dc2626';
+	addHighlight('kl-left', 'snr', selected.snr_candles.kl_left, snrColor);
+	addHighlight('kl-right', 'snr', selected.snr_candles.kl_right, snrColor);
+	addHighlight('formation', 'snr', selected.snr_candles.formation, snrColor);
+	if (selected.origin_candle) {
 		addHighlight(
-			`${selectedIndex}-kl-left`,
-			'snr',
-			selected.snr_candles.kl_left,
-			snrColor,
+			'origin',
+			'origin',
+			selected.origin_candle,
+			selected.origin_candle.color === 'gray' ? '#9ca3af' : '#eab308',
 		);
-		addHighlight(
-			`${selectedIndex}-kl-right`,
-			'snr',
-			selected.snr_candles.kl_right,
-			snrColor,
-		);
-		addHighlight(
-			`${selectedIndex}-formation`,
-			'snr',
-			selected.snr_candles.formation,
-			snrColor,
-		);
-		if (selected.origin_candle) {
-			addHighlight(
-				`${selectedIndex}-origin`,
-				'origin',
-				selected.origin_candle,
-				selected.origin_candle.color === 'gray' ? '#9ca3af' : '#eab308',
-			);
-		}
 	}
 
 	return highlights;
+});
+
+const snrPriceGuides = computed<SnrPriceGuide[]>(() => {
+	void renderTick.value;
+	const snapshot = props.snrSnapshot;
+	const selected = activeSnrSelection.value;
+	if (!snapshot || !selected) return [];
+
+	const anchor =
+		resolveSnrCandle(selected.snr_candles.formation, snapshot) ??
+		resolveSnrCandle(selected.snr_candles.kl_right, snapshot) ??
+		resolveSnrCandle(selected.snr_candles.kl_left, snapshot);
+	if (!anchor) return [];
+	const anchorX = timeToX(anchor.time as UTCTimestamp);
+	if (anchorX === null || !Number.isFinite(anchorX)) return [];
+
+	const guides: SnrPriceGuide[] = [];
+	const addGuide = (
+		id: SnrPriceGuide['id'],
+		price: number | null,
+		color: string,
+		label: string,
+	) => {
+		if (price === null || !Number.isFinite(price)) return;
+		const y = priceToY(price);
+		if (y === null || !Number.isFinite(y)) return;
+
+		const paneWidth = plotWidth.value;
+		const labelWidth = label.length * 7 + 10;
+		const x2 = Math.max(0, paneWidth - labelWidth);
+		const x1 = Math.max(0, Math.min(anchorX, x2 - 24));
+		guides.push({ id, x1, x2, y, color, label });
+	};
+
+	addGuide('entry', selected.entry, '#2563eb', formatCompactPrice(selected.entry ?? NaN));
+	const stopLabel = [
+		formatCompactPrice(selected.stop_loss ?? NaN),
+		selected.sl_percent === null ? '' : `(${selected.sl_percent.toFixed(2)}%)`,
+	]
+		.filter(Boolean)
+		.join(' ');
+	addGuide('stop-loss', selected.stop_loss, '#dc2626', stopLabel);
+
+	return guides;
 });
 
 const selectedDrawing = computed(
@@ -220,6 +260,32 @@ function canEditDrawing(drawing: DrawingObject): boolean {
 
 function toUnixSeconds(timestamp: number): number {
 	return Math.abs(timestamp) >= 100_000_000_000 ? timestamp / 1000 : timestamp;
+}
+
+function resolveSnrCandle(
+	reference: SnrSnapshotCandle,
+	snapshot: SnrSnapshot,
+): Candle | null {
+	if (reference.timestamp !== null) {
+		const targetTime = toUnixSeconds(reference.timestamp);
+		const match = props.candles.find(
+			(candle) => toUnixSeconds(candle.time) === targetTime,
+		);
+		if (match) return match;
+	}
+
+	if (reference.closed_index === null) return null;
+	const lastCandle = props.candles[props.candles.length - 1];
+	const latestIsChartTail =
+		!!props.latestCandle &&
+		!!lastCandle &&
+		props.latestCandle.time === lastCandle.time;
+	const closedCandles =
+		snapshot.unclosed_candle_excluded && latestIsChartTail
+			? props.candles.slice(0, -1)
+			: props.candles;
+	const index = closedCandles.length + reference.closed_index;
+	return index >= 0 ? closedCandles[index] ?? null : null;
 }
 
 function findMatchingLtfAnchorTime(drawing: DrawingObject): UTCTimestamp | null {
@@ -1043,6 +1109,15 @@ onBeforeUnmount(() => {
 				<rect :x="highlight.x - highlight.width / 2" :y="highlight.top"
 					:width="highlight.width" :height="highlight.height" rx="1"
 					:fill="highlight.color" :fill-opacity="highlight.kind === 'snr' ? 1 : 0.60" />
+			</g>
+
+			<g v-for="guide in snrPriceGuides" :key="guide.id" class="pointer-events-none">
+				<line :x1="guide.x1" :x2="guide.x2" :y1="guide.y" :y2="guide.y"
+					:stroke="guide.color" stroke-width="1.5" stroke-dasharray="3 4" />
+				<text :x="guide.x2 + 5" :y="guide.y" :fill="guide.color" font-size="11"
+					font-family="monospace" dominant-baseline="middle">
+					{{ guide.label }}
+				</text>
 			</g>
 
 			<g v-for="shape in computedShapes" :key="shape.item.id" class="pointer-events-auto cursor-move">
