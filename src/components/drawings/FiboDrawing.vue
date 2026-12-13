@@ -8,7 +8,6 @@ defineProps<{
 	yTop: number;
 	yMid: number;
 	yBottom: number;
-	rayEnd: number;
 }>();
 
 defineEmits<{
@@ -26,18 +25,18 @@ defineEmits<{
 		<line :x1="left" :y1="item.direction === 'down' ? yTop : yBottom" :x2="right"
 			:y2="item.direction === 'down' ? yTop : yBottom" stroke="#9ca3af" stroke-width="1"
 			stroke-dasharray="1 3" stroke-linecap="round" />
-		<line :x1="left" :y1="yMid" :x2="rayEnd" :y2="yMid" stroke="#9ca3af" stroke-width="1"
+		<line :x1="left" :y1="yMid" :x2="right" :y2="yMid" stroke="#9ca3af" stroke-width="1"
 			stroke-dasharray="1 3" stroke-linecap="round" />
 		<line :x1="left" :y1="item.direction === 'down' ? yBottom : yTop" :x2="right"
 			:y2="item.direction === 'down' ? yBottom : yTop" stroke="#9ca3af" stroke-width="1"
 			stroke-dasharray="1 3" stroke-linecap="round" />
 
-		<text v-if="item.style.label" :x="rayEnd - 7" :y="yMid - 5" text-anchor="end"
+		<text v-if="item.style.label" :x="right - 7" :y="yMid - 5" text-anchor="end"
 			fill="#9ca3af" class="select-none font-sans text-[11px] font-medium">
 			{{ item.style.label }}
 		</text>
 
-		<rect :x="left" :y="Math.min(yTop, yBottom)" :width="Math.max(1, rayEnd - left)"
+		<rect :x="left" :y="Math.min(yTop, yBottom)" :width="Math.max(1, right - left)"
 			:height="Math.max(1, Math.abs(yBottom - yTop))" fill="transparent" />
 	</g>
 </template>

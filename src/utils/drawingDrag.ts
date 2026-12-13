@@ -21,7 +21,7 @@ export type DragMode =
 			origEnd: PriceTimePoint;
 	  }
 	| { type: 'resize-rect-end'; id: string }
-	| { type: 'resize-segment-end'; id: string }
+	| { type: 'resize-segment-end'; id: string; startPrice: number }
 	| {
 			type: 'move-buy-sell';
 			id: string;
@@ -36,6 +36,12 @@ export type DragMode =
 
 function boundedTime(time: number): UTCTimestamp {
 	return Math.max(1, Math.floor(time)) as UTCTimestamp;
+}
+
+function boundedSegmentTime(time: number, maxEndTime?: number): UTCTimestamp | null {
+	if (!Number.isFinite(time)) return null;
+	const limitedTime = maxEndTime === undefined ? time : Math.min(time, maxEndTime);
+	return Number.isFinite(limitedTime) ? boundedTime(limitedTime) : null;
 }
 
 export function updateDrawingForDrag(
@@ -60,15 +66,19 @@ export function updateDrawingForDrag(
 				},
 			};
 		case 'draft-segment':
-			return {
-				...drawing,
-				end: {
-					time: (maxEndTime === undefined
-						? Number(point.time)
-						: Math.min(Number(point.time), maxEndTime)) as UTCTimestamp,
-					price: mode.start.price,
-				},
-			};
+			{
+				const endTime = boundedSegmentTime(Number(point.time), maxEndTime);
+				const price = snappedPrice ?? mode.start.price;
+				if (endTime === null || !Number.isFinite(price)) return null;
+				return {
+					...drawing,
+					start: { ...drawing.start, price },
+					end: {
+						time: endTime,
+						price,
+					},
+				};
+			}
 		case 'resize-rect-end':
 			if (!drawing.end) return null;
 			return {
@@ -81,15 +91,19 @@ export function updateDrawingForDrag(
 				},
 			};
 		case 'resize-segment-end':
-			return {
-				...drawing,
-				end: {
-					time: (maxEndTime === undefined
-						? Number(point.time)
-						: Math.min(Number(point.time), maxEndTime)) as UTCTimestamp,
-					price: drawing.start.price,
-				},
-			};
+			{
+				const endTime = boundedSegmentTime(Number(point.time), maxEndTime);
+				const price = snappedPrice ?? mode.startPrice;
+				if (endTime === null || !Number.isFinite(price)) return null;
+				return {
+					...drawing,
+					start: { ...drawing.start, price },
+					end: {
+						time: endTime,
+						price,
+					},
+				};
+			}
 		case 'move-buy-sell': {
 			if (
 				drawing.kind !== 'buy_sell' ||
@@ -177,18 +191,30 @@ export function updateDrawingForDrag(
 			};
 		}
 		case 'move-segment': {
+			if (
+				!Number.isFinite(Number(point.time)) ||
+				!Number.isFinite(point.price) ||
+				!Number.isFinite(Number(mode.anchor.time)) ||
+				!Number.isFinite(Number(mode.origStart.time)) ||
+				!Number.isFinite(Number(mode.origEnd.time))
+			) {
+				return null;
+			}
 			const dt = Number(point.time) - Number(mode.anchor.time);
 			const spanSec = Math.max(
 				0,
 				Number(mode.origEnd.time) - Number(mode.origStart.time)
 			);
+			if (!Number.isFinite(spanSec)) return null;
 			const maxStartTime =
 				maxEndTime === undefined ? Number.POSITIVE_INFINITY : maxEndTime - spanSec;
-			const startTime = Math.min(
-				boundedTime(Number(mode.origStart.time) + dt),
-				maxStartTime
-			) as UTCTimestamp;
+			const requestedStartTime =
+				snappedPrice === undefined
+					? Number(mode.origStart.time) + dt
+					: Number(point.time);
+			const startTime = boundedSegmentTime(requestedStartTime, maxStartTime);
 			const nextPrice = snappedPrice ?? mode.origStart.price + point.price - mode.anchor.price;
+			if (startTime === null || !Number.isFinite(nextPrice)) return null;
 			return {
 				...drawing,
 				start: { time: startTime, price: nextPrice },

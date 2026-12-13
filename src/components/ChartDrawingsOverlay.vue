@@ -82,6 +82,7 @@ let dragState: DragMode = { type: 'none' };
 let dragDidMove = false;
 let rafId: number | null = null;
 let pollSyncId: number | null = null;
+let capturedPointer: { target: Element; pointerId: number } | null = null;
 
 const onRangeOrSize = () => bumpRender();
 
@@ -376,6 +377,39 @@ function clearMagnetTarget() {
 	}
 }
 
+function capturePointer(event: PointerEvent) {
+	const target = event.currentTarget;
+	if (!(target instanceof Element)) return;
+	target.setPointerCapture(event.pointerId);
+	capturedPointer = { target, pointerId: event.pointerId };
+}
+
+function releaseCapturedPointer() {
+	if (!capturedPointer) return;
+	const capture = capturedPointer;
+	capturedPointer = null;
+	if (capture.target.hasPointerCapture(capture.pointerId)) {
+		capture.target.releasePointerCapture(capture.pointerId);
+	}
+}
+
+function resetInteraction(removeDraft = false, clearTool = false) {
+	const mode = dragState;
+	if (
+		removeDraft &&
+		(mode.type === 'draft-segment' || mode.type === 'draft-rect')
+	) {
+		commitDrawings(props.drawings.filter((drawing) => drawing.id !== mode.id));
+	}
+	dragState = { type: 'none' };
+	dragDidMove = false;
+	buySellResizeGuideY.value = null;
+	if (removeDraft || clearTool) pendingFiboStart.value = null;
+	clearMagnetTarget();
+	releaseCapturedPointer();
+	if (clearTool) emit('clear-tool');
+}
+
 function bumpRender() {
 	if (rafId !== null) return;
 	rafId = window.requestAnimationFrame(() => {
@@ -498,8 +532,10 @@ function pickRawPoint(event: PointerEvent): PriceTimePoint | null {
 		const barSpacing = props.chart?.timeScale().options().barSpacing;
 		if (lastX !== null && coords.x > lastX && typeof barSpacing === 'number' && barSpacing > 0) {
 			const barsAfterLast = Math.min(5, (coords.x - lastX) / barSpacing);
+			const time = lastCandle.time + barsAfterLast * TIMEFRAME_SECONDS[props.timeframe];
+			if (!Number.isFinite(time)) return null;
 			return {
-				time: (lastCandle.time + barsAfterLast * TIMEFRAME_SECONDS[props.timeframe]) as UTCTimestamp,
+				time: Math.floor(time) as UTCTimestamp,
 				price: rawPrice,
 			};
 		}
@@ -565,7 +601,12 @@ function handleOverlayPointerDown(event: PointerEvent) {
 	const isPositionTool =
 		props.activeTool === 'position-buy' || props.activeTool === 'position-sell';
 	const point = pickPoint(event, !isPositionTool);
-	if (!point) return;
+	if (!point) {
+		if (props.activeTool === 'ray' || props.activeTool === 'segment') {
+			resetInteraction(true, true);
+		}
+		return;
+	}
 
 	if (isPositionTool) {
 		const existingPosition = props.drawings.some((drawing) => drawing.kind === 'buy_sell');
@@ -638,7 +679,10 @@ function handleOverlayPointerDown(event: PointerEvent) {
 	}
 
 	if (props.activeTool === 'ray') {
-		if (props.drawings.length >= 20) return;
+		if (props.drawings.length >= 20) {
+			resetInteraction(true, true);
+			return;
+		}
 		const id = `ray_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 		const nextItem: DrawingObject = {
 			id,
@@ -671,12 +715,15 @@ function handleOverlayPointerDown(event: PointerEvent) {
 		commitDrawings([...props.drawings, nextItem]);
 		dragDidMove = false;
 		dragState = { type: 'draft-rect', id, start: point };
-		(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+		capturePointer(event);
 		return;
 	}
 
 	if (props.activeTool === 'segment') {
-		if (props.drawings.length >= 20) return;
+		if (props.drawings.length >= 20) {
+			resetInteraction(true, true);
+			return;
+		}
 		const id = `seg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 		const nextItem: DrawingObject = {
 			id,
@@ -691,7 +738,7 @@ function handleOverlayPointerDown(event: PointerEvent) {
 		commitDrawings([...props.drawings, nextItem]);
 		dragDidMove = false;
 		dragState = { type: 'draft-segment', id, start: point };
-		(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+		capturePointer(event);
 	}
 }
 
@@ -746,7 +793,7 @@ function handleShapePointerDown(event: PointerEvent, item: DrawingObject) {
 		};
 	}
 
-	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+	capturePointer(event);
 }
 
 function handleBuySellEntryPointerDown(event: PointerEvent, item: DrawingObject) {
@@ -765,7 +812,7 @@ function handleBuySellEntryPointerDown(event: PointerEvent, item: DrawingObject)
 		origTargetPrice: item.targetPrice ?? item.start.price,
 		origStopPrice: item.stopPrice ?? item.start.price,
 	};
-	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+	capturePointer(event);
 }
 
 function handleBuySellLevelPointerDown(
@@ -782,7 +829,7 @@ function handleBuySellLevelPointerDown(
 	selectedId.value = item.id;
 	dragState = { type: 'resize-buy-sell-level', id: item.id, level };
 	buySellResizeGuideY.value = priceToY(levelPrice);
-	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+	capturePointer(event);
 }
 
 function handleBuySellWidthPointerDown(event: PointerEvent, item: DrawingObject) {
@@ -791,7 +838,7 @@ function handleBuySellWidthPointerDown(event: PointerEvent, item: DrawingObject)
 	if (!canEditDrawing(item) || item.kind !== 'buy_sell') return;
 	selectedId.value = item.id;
 	dragState = { type: 'resize-buy-sell-width', id: item.id };
-	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+	capturePointer(event);
 }
 
 function handleRectRightEdgePointerDown(event: PointerEvent, item: DrawingObject) {
@@ -802,7 +849,7 @@ function handleRectRightEdgePointerDown(event: PointerEvent, item: DrawingObject
 	selectedId.value = item.id;
 	dragDidMove = false;
 	dragState = { type: 'resize-rect-end', id: item.id };
-	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+	capturePointer(event);
 }
 
 function handleSegmentRightPointerDown(event: PointerEvent, item: DrawingObject) {
@@ -811,8 +858,12 @@ function handleSegmentRightPointerDown(event: PointerEvent, item: DrawingObject)
 	event.stopPropagation();
 	if (!canEditDrawing(item)) return;
 	selectedId.value = item.id;
-	dragState = { type: 'resize-segment-end', id: item.id };
-	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+	dragState = {
+		type: 'resize-segment-end',
+		id: item.id,
+		startPrice: item.start.price,
+	};
+	capturePointer(event);
 }
 
 function pickBuySellWidthPoint(event: PointerEvent): PriceTimePoint | null {
@@ -861,11 +912,9 @@ function handlePointerMove(event: PointerEvent) {
 	}
 
 	if (dragState.type === 'draft-segment') {
-		// Сегмент строго горизонтальный и правый край не цепляется
-		clearMagnetTarget();
-		const point = pickPoint(event, false);
+		const point = pickPoint(event, true);
 		if (!point) return;
-		applyDragUpdate(point);
+		applyDragUpdate(point, magnetTarget.value?.price);
 		return;
 	}
 
@@ -901,11 +950,9 @@ function handlePointerMove(event: PointerEvent) {
 	}
 
 	if (dragState.type === 'resize-segment-end') {
-		// Правый край сегмента тянется свободно без магнита, сохраняя горизонтальность
-		clearMagnetTarget();
-		const point = pickPoint(event, false);
+		const point = pickPoint(event, true);
 		if (!point) return;
-		applyDragUpdate(point);
+		applyDragUpdate(point, magnetTarget.value?.price);
 		return;
 	}
 
@@ -948,22 +995,49 @@ function applyDragUpdate(point: PriceTimePoint, snappedPrice?: number) {
 function handlePointerUp(event: PointerEvent) {
 	const mode = dragState;
 	if (event.type === 'pointerup' && dragDidMove) {
-		const usesMagnet = mode.type === 'move-ray' || mode.type === 'draft-rect' || mode.type === 'resize-rect-end';
+		const usesMagnet =
+			mode.type === 'move-ray' ||
+			mode.type === 'move-segment' ||
+			mode.type === 'draft-rect' ||
+			mode.type === 'draft-segment' ||
+			mode.type === 'resize-rect-end' ||
+			mode.type === 'resize-segment-end';
 		const point = pickPoint(event, usesMagnet);
 		if (point) {
 			applyDragUpdate(
 				point,
-				mode.type === 'move-ray' ? magnetTarget.value?.price : undefined
+				mode.type === 'move-ray' ||
+					mode.type === 'move-segment' ||
+					mode.type === 'draft-segment' ||
+					mode.type === 'resize-segment-end'
+					? magnetTarget.value?.price
+					: undefined
 			);
 		}
 	}
 	if (dragState.type === 'draft-rect' || dragState.type === 'draft-segment') {
 		emit('clear-tool');
 	}
-	dragState = { type: 'none' };
-	dragDidMove = false;
-	buySellResizeGuideY.value = null;
-	clearMagnetTarget();
+	resetInteraction();
+}
+
+function handlePointerCancel() {
+	resetInteraction(true, true);
+}
+
+function handleLostPointerCapture() {
+	if (capturedPointer && dragState.type !== 'none') handlePointerCancel();
+}
+
+function handleWindowBlur() {
+	resetInteraction(true, true);
+}
+
+function handleDocumentKeyDown(event: KeyboardEvent) {
+	if (event.key !== 'Escape') return;
+	if (dragState.type === 'none' && !pendingFiboStart.value && props.activeTool === 'none') return;
+	event.preventDefault();
+	resetInteraction(true, true);
 }
 
 function syncChartCrosshair(event: PointerEvent) {
@@ -1054,6 +1128,7 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 watch(
 	() => [props.chart, props.series, props.symbol, props.timeframe],
 	() => {
+		releaseCapturedPointer();
 		selectedId.value = null;
 		focusedId.value = null;
 		buySellResizeGuideY.value = null;
@@ -1104,10 +1179,15 @@ watch(
 
 onMounted(() => {
 	window.addEventListener('resize', onRangeOrSize);
+	window.addEventListener('blur', handleWindowBlur);
+	document.addEventListener('keydown', handleDocumentKeyDown);
 	pollSyncId = window.setInterval(onRangeOrSize, 120);
 });
 
 onBeforeUnmount(() => {
+	window.removeEventListener('blur', handleWindowBlur);
+	document.removeEventListener('keydown', handleDocumentKeyDown);
+	releaseCapturedPointer();
 	props.chart?.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeOrSize);
 	window.removeEventListener('resize', onRangeOrSize);
 	if (pollSyncId !== null) {
@@ -1130,7 +1210,8 @@ onBeforeUnmount(() => {
 		<svg ref="overlayRef" class="h-full w-full"
 			:class="activeTool !== 'none' ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'"
 			@pointerdown="handleOverlayPointerDown" @pointermove="handlePointerMove" @pointerup="handlePointerUp"
-			@pointercancel="handlePointerUp" @pointerleave="clearChartCrosshair">
+			@pointercancel="handlePointerCancel" @lostpointercapture="handleLostPointerCapture"
+			@pointerleave="clearChartCrosshair">
 			<g v-for="highlight in snapshotHighlights" :key="highlight.id" class="pointer-events-none">
 				<rect :x="highlight.x - highlight.width / 2" :y="highlight.top" :width="highlight.width"
 					:height="highlight.height" rx="1" :fill="highlight.color"
@@ -1160,7 +1241,7 @@ onBeforeUnmount(() => {
 					@shape-pointer-down="handleShapePointerDown" @right-handle-pointer-down="handleRectRightEdgePointerDown" />
 
 				<FiboDrawing v-else-if="shape.kind === 'fibo'" :item="shape.item" :left="shape.left" :right="shape.right"
-					:y-top="shape.yTop" :y-mid="shape.yMid" :y-bottom="shape.yBottom" :ray-end="shape.rayEnd"
+					:y-top="shape.yTop" :y-mid="shape.yMid" :y-bottom="shape.yBottom"
 					@shape-pointer-down="handleShapePointerDown" />
 
 				<BuySellDrawing v-else-if="shape.kind === 'buy_sell'" :item="shape.item" :left="shape.left" :right="shape.right"

@@ -36,7 +36,6 @@ export type ProjectedDrawing =
 			yTop: number;
 			yMid: number;
 			yBottom: number;
-			rayEnd: number;
 	  }
 	| {
 			item: DrawingObject;
@@ -158,7 +157,6 @@ export function projectDrawings(
 				yTop,
 				yMid,
 				yBottom,
-				rayEnd: rightEdge,
 			});
 			continue;
 		}
@@ -226,7 +224,7 @@ export function findFocusedDrawingId(
 			continue;
 		}
 		const x1 = shape.kind === 'fibo' || shape.kind === 'buy_sell' ? shape.left : shape.x1;
-		const x2 = shape.kind === 'fibo' ? shape.rayEnd : shape.kind === 'buy_sell' ? shape.right : shape.x2;
+		const x2 = shape.kind === 'fibo' || shape.kind === 'buy_sell' ? shape.right : shape.x2;
 		const lineY = shape.kind === 'fibo' ? shape.yMid : shape.kind === 'buy_sell' ? shape.yEntry : shape.y1;
 		const minX = Math.min(x1, x2) - edgeToleranceX;
 		const maxX = Math.max(x1, x2) + edgeToleranceX;
