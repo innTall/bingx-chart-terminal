@@ -30,6 +30,16 @@ export type ProjectedDrawing =
 	  }
 	| {
 			item: DrawingObject;
+			kind: 'trend';
+			x1: number;
+			y1: number;
+			x2: number;
+			y2: number;
+			midX: number;
+			midY: number;
+	  }
+	| {
+			item: DrawingObject;
 			kind: 'fibo';
 			left: number;
 			right: number;
@@ -58,8 +68,10 @@ export interface DrawingProjection {
 	leftEdge?: number;
 	rightEdge: number;
 	projectedStartTime?: (item: DrawingObject) => PriceTimePoint['time'];
+	trendStartX?: (item: DrawingObject, startTime: PriceTimePoint['time']) => number | null;
 	segmentStartX?: (item: DrawingObject, startTime: PriceTimePoint['time']) => number | null;
 	segmentEndX?: (item: DrawingObject, endTime: PriceTimePoint['time']) => number | null;
+	trendEndX?: (item: DrawingObject, endTime: PriceTimePoint['time']) => number | null;
 	buySellStartX?: (item: DrawingObject, startTime: PriceTimePoint['time']) => number | null;
 	buySellEndX?: (item: DrawingObject, endTime: PriceTimePoint['time']) => number | null;
 }
@@ -72,8 +84,10 @@ export function projectDrawings(
 		leftEdge = 0,
 		rightEdge,
 		projectedStartTime,
+		trendStartX,
 		segmentStartX,
 		segmentEndX,
+		trendEndX,
 		buySellStartX,
 		buySellEndX,
 	}: DrawingProjection
@@ -184,6 +198,27 @@ export function projectDrawings(
 			continue;
 		}
 
+		if (item.kind === 'trend') {
+			if (item.startAnchorKind !== 'high' && item.startAnchorKind !== 'low') continue;
+			const startX = trendStartX ? trendStartX(item, startTime) : x1;
+			const endX = trendEndX
+				? trendEndX(item, endPoint.time)
+				: timeToX(endPoint.time);
+			const y2 = priceToY(endPoint.price);
+			if (startX === null || endX === null || y2 === null) continue;
+			result.push({
+				item,
+				kind: 'trend',
+				x1: startX,
+				y1,
+				x2: endX,
+				y2,
+				midX: (startX + endX) / 2,
+				midY: (y1 + y2) / 2,
+			});
+			continue;
+		}
+
 		if (x1 === null) continue;
 		const x2 = timeToX(endPoint.time);
 		if (x2 === null) continue;
@@ -219,8 +254,27 @@ export function findFocusedDrawingId(
 			shape.kind !== 'segment' &&
 			shape.kind !== 'ray' &&
 			shape.kind !== 'fibo' &&
-			shape.kind !== 'buy_sell'
+			shape.kind !== 'buy_sell' &&
+			shape.kind !== 'trend'
 		) {
+			continue;
+		}
+		if (shape.kind === 'trend') {
+			const dx = shape.x2 - shape.x1;
+			const dy = shape.y2 - shape.y1;
+			const lengthSquared = dx * dx + dy * dy;
+			const t =
+				lengthSquared === 0
+					? 0
+					: Math.max(
+							0,
+							Math.min(1, ((x - shape.x1) * dx + (y - shape.y1) * dy) / lengthSquared)
+						);
+			const distance = Math.hypot(x - (shape.x1 + t * dx), y - (shape.y1 + t * dy));
+			if (distance <= lineToleranceY && distance < bestLineDist) {
+				bestLineDist = distance;
+				bestLineId = shape.item.id;
+			}
 			continue;
 		}
 		const x1 = shape.kind === 'fibo' || shape.kind === 'buy_sell' ? shape.left : shape.x1;

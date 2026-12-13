@@ -1,10 +1,22 @@
 import type { UTCTimestamp } from 'lightweight-charts';
-import type { DrawingObject, PriceTimePoint } from '../types/drawings';
+import {
+	getTrendColor,
+	getTrendDirection,
+	type DrawingObject,
+	type PriceTimePoint,
+	type TrendAnchorKind,
+} from '../types/drawings';
 
 export type DragMode =
 	| { type: 'none' }
 	| { type: 'draft-rect'; id: string; start: PriceTimePoint }
 	| { type: 'draft-segment'; id: string; start: PriceTimePoint }
+	| {
+			type: 'draft-trend';
+			id: string;
+			start: PriceTimePoint;
+			startAnchorKind: TrendAnchorKind;
+	  }
 	| { type: 'move-ray'; id: string; offsetTime: number; offsetPrice: number }
 	| {
 			type: 'move-rect';
@@ -22,6 +34,7 @@ export type DragMode =
 	  }
 	| { type: 'resize-rect-end'; id: string }
 	| { type: 'resize-segment-end'; id: string; startPrice: number }
+	| { type: 'resize-trend-start' | 'resize-trend-end'; id: string; anchorKind: TrendAnchorKind }
 	| {
 			type: 'move-buy-sell';
 			id: string;
@@ -79,6 +92,21 @@ export function updateDrawingForDrag(
 					},
 				};
 			}
+		case 'draft-trend': {
+			if (snappedPrice === undefined || !drawing.end) return null;
+			const endTime = boundedSegmentTime(Number(point.time), maxEndTime);
+			if (endTime === null) return null;
+			const end = { time: endTime, price: snappedPrice };
+			const trendDirection = getTrendDirection(mode.start, end, mode.startAnchorKind);
+			if (!trendDirection) return null;
+			return {
+				...drawing,
+				end,
+				startAnchorKind: mode.startAnchorKind,
+				trendDirection,
+				style: { ...drawing.style, color: getTrendColor(trendDirection), label: '' },
+			};
+		}
 		case 'resize-rect-end':
 			if (!drawing.end) return null;
 			return {
@@ -104,6 +132,34 @@ export function updateDrawingForDrag(
 					},
 				};
 			}
+		case 'resize-trend-start':
+		case 'resize-trend-end': {
+			if (drawing.kind !== 'trend' || !drawing.end || snappedPrice === undefined) {
+				return null;
+			}
+			const expectedAnchorKind =
+				mode.type === 'resize-trend-start'
+					? drawing.startAnchorKind
+					: drawing.startAnchorKind === 'high'
+						? 'low'
+						: 'high';
+			if (mode.anchorKind !== expectedAnchorKind) return null;
+			const time = boundedSegmentTime(Number(point.time), maxEndTime);
+			if (time === null) return null;
+			const nextPoint = { time, price: snappedPrice };
+			const start = mode.type === 'resize-trend-start' ? nextPoint : drawing.start;
+			const end = mode.type === 'resize-trend-end' ? nextPoint : drawing.end;
+			if (!drawing.startAnchorKind) return null;
+			const trendDirection = getTrendDirection(start, end, drawing.startAnchorKind);
+			if (!trendDirection) return null;
+			return {
+				...drawing,
+				start,
+				end,
+				trendDirection,
+				style: { ...drawing.style, color: getTrendColor(trendDirection), label: '' },
+			};
+		}
 		case 'move-buy-sell': {
 			if (
 				drawing.kind !== 'buy_sell' ||

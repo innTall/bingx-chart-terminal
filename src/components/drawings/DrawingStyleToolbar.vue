@@ -31,7 +31,7 @@ function onLabelInput(event: Event) {
 	<div
 		class="pointer-events-auto absolute right-3 top-2.5 z-20 flex flex-wrap items-center gap-2 rounded border border-slate-700 bg-[#161616]/95 px-2.5 py-1.5 text-xs text-slate-200 shadow"
 		@pointerdown.stop>
-		<div class="flex items-center gap-1">
+		<div v-if="drawing.kind !== 'trend'" class="flex items-center gap-1">
 			<button v-for="hex in DRAWING_COLOR_PRESETS" :key="hex" type="button"
 				class="h-4 w-4 rounded-full border transition" :class="drawing.style.color === hex
 						? 'scale-110 border-white'
@@ -47,11 +47,11 @@ function onLabelInput(event: Event) {
 			</option>
 		</select>
 
-		<input type="text" :value="drawing.style.label" placeholder="Label..." maxlength="60"
+		<input v-if="drawing.kind !== 'trend'" type="text" :value="drawing.style.label" placeholder="Label..." maxlength="60"
 			class="w-32 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
 			@input="onLabelInput" />
 
-		<button v-if="drawing.kind !== 'buy_sell'" type="button" title="Save as preset"
+		<button v-if="drawing.kind !== 'buy_sell' && drawing.kind !== 'trend'" type="button" title="Save as preset"
 			class="rounded p-1 text-amber-300 transition hover:bg-amber-950/50 hover:text-amber-200"
 			@click="emit('save-preset')">
 			<BookmarkPlus class="h-3.5 w-3.5" />

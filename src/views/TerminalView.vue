@@ -426,7 +426,7 @@ async function refreshSnrSnapshot() {
 }
 
 function handleSavePreset(drawing: DrawingObject) {
-	if (drawing.kind === 'buy_sell') return;
+	if (drawing.kind === 'buy_sell' || drawing.kind === 'trend') return;
 	const customText = drawing.style.label.trim();
 	const resolvedName =
 		customText.length > 0

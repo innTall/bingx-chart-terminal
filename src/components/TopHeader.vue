@@ -9,6 +9,7 @@ export type DataSourceType = 'bingx' | 'oanda';
 export type DrawingToolType =
 	| 'none'
 	| 'segment'
+	| 'trend'
 	| 'ray'
 	| 'rectangle'
 	| 'fibo-up'
@@ -21,6 +22,7 @@ const TOOL_CONFIG: ReadonlyArray<{
 	label: string;
 }> = [
 		{ kind: 'segment', label: 'Segment' },
+		{ kind: 'trend', label: 'Trend' },
 		{ kind: 'ray', label: 'Ray' },
 		{ kind: 'rectangle', label: 'Rectangle' },
 	];
@@ -257,10 +259,15 @@ onBeforeUnmount(() => {
 								<path d="M3.5 8h10" stroke="currentColor" stroke-width="1.5" />
 								<circle cx="3.5" cy="8" r="1.75" fill="currentColor" />
 							</svg>
+							<svg v-else-if="tool.kind === 'trend'" aria-hidden="true" viewBox="0 0 16 16" class="h-3.5 w-3.5"
+								fill="none">
+								<path d="M3 12.5 12.5 3.5" stroke="currentColor" stroke-width="1.5" />
+								<path d="M6.5 9.2h3" stroke="currentColor" stroke-width="1.2" />
+							</svg>
 							<Square v-else class="h-3.5 w-3.5" />
 						</button>
 
-						<button type="button" :aria-label="`${tool.label} presets`" :aria-expanded="openMenuKind === tool.kind"
+						<button v-if="tool.kind !== 'trend'" type="button" :aria-label="`${tool.label} presets`" :aria-expanded="openMenuKind === tool.kind"
 							class="flex items-center rounded-r border border-l-0 border-slate-600/80 bg-neutral-900 px-1 py-1 text-slate-400 transition hover:border-slate-500 hover:bg-neutral-800 hover:text-slate-200"
 							:class="openMenuKind === tool.kind ? 'bg-neutral-800 text-slate-100' : ''"
 							@click.stop="togglePresetMenu(tool.kind)">
@@ -270,7 +277,7 @@ onBeforeUnmount(() => {
 					</div>
 
 					<!-- Выпадающий список пресетов -->
-					<div v-if="openMenuKind === tool.kind"
+					<div v-if="tool.kind !== 'trend' && openMenuKind === tool.kind"
 						class="preset-scroll absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-42 overflow-y-auto rounded border border-slate-700 bg-[#161616] py-1 shadow-lg">
 						<div v-if="presetsByKind(tool.kind).length === 0" class="px-2.5 py-1.5 text-[11px] text-slate-500">
 							No saved presets

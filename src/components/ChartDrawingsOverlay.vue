@@ -9,14 +9,18 @@ import RayDrawing from './drawings/RayDrawing.vue';
 import RectangleDrawing from './drawings/RectangleDrawing.vue';
 import FiboDrawing from './drawings/FiboDrawing.vue';
 import BuySellDrawing from './drawings/BuySellDrawing.vue';
+import TrendDrawing from './drawings/TrendDrawing.vue';
 import DrawingStyleToolbar from './drawings/DrawingStyleToolbar.vue';
 import {
 	DEFAULT_DRAWING_STYLE,
+	getTrendColor,
+	getTrendDirection,
 	type DrawingKind,
 	type DrawingObject,
 	type DrawingPreset,
 	type FiboDirection,
 	type PriceTimePoint,
+	type TrendAnchorKind,
 } from '../types/drawings';
 import type { Candle } from '../types/market';
 import type {
@@ -77,6 +81,7 @@ const pendingFiboStart = ref<{
 	direction: FiboDirection;
 	style: DrawingObject['style'];
 } | null>(null);
+const MAX_TRENDS_PER_SYMBOL = 8;
 
 let dragState: DragMode = { type: 'none' };
 let dragDidMove = false;
@@ -252,11 +257,18 @@ const snrPriceGuides = computed<SnrPriceGuide[]>(() => {
 
 const selectedDrawing = computed(
 	() =>
-		props.drawings.find((drawing) => drawing.id === selectedId.value && canEditDrawing(drawing)) ??
+		props.drawings.find(
+			(drawing) =>
+				drawing.id === selectedId.value &&
+				(canEditDrawing(drawing) || drawing.kind === 'trend')
+		) ??
 		null
 );
 
 function canEditDrawing(drawing: DrawingObject): boolean {
+	if (drawing.kind === 'trend') {
+		return drawing.sourceTimeframe === props.timeframe;
+	}
 	if (drawing.kind === 'buy_sell') {
 		return drawing.sourceTimeframe === props.timeframe;
 	}
@@ -336,6 +348,63 @@ function findMatchingLtfAnchorTime(drawing: DrawingObject): UTCTimestamp | null 
 	return matchingTime === null ? null : (matchingTime as UTCTimestamp);
 }
 
+function findMatchingLtfTrendAnchorTime(
+	drawing: DrawingObject,
+	point: PriceTimePoint,
+	anchorKind: TrendAnchorKind
+): UTCTimestamp | null {
+	const sourceTimeframe = drawing.sourceTimeframe;
+	if (
+		drawing.kind !== 'trend' ||
+		!sourceTimeframe ||
+		TIMEFRAME_SECONDS[props.timeframe] >= TIMEFRAME_SECONDS[sourceTimeframe]
+	) {
+		return null;
+	}
+
+	const startTime = Number(point.time);
+	const firstLoadedTime = props.candles[0]?.time;
+	const startPrecedesLoadedCandles =
+		firstLoadedTime !== undefined && startTime < firstLoadedTime;
+	const windowEnd = startPrecedesLoadedCandles
+		? Number.POSITIVE_INFINITY
+		: startTime + TIMEFRAME_SECONDS[sourceTimeframe];
+	const searchStartTime =
+		startPrecedesLoadedCandles && firstLoadedTime !== undefined
+			? firstLoadedTime
+			: startTime;
+	const priceTolerance = Math.max(
+		Number.EPSILON * Math.max(1, Math.abs(point.price)) * 16,
+		Math.abs(point.price) * 1e-10,
+		1e-12
+	);
+
+	for (const candle of props.candles) {
+		if (candle.time < searchStartTime || candle.time >= windowEnd) continue;
+		const anchorPrice = anchorKind === 'high' ? candle.high : candle.low;
+		if (Math.abs(anchorPrice - point.price) <= priceTolerance) {
+			return candle.time as UTCTimestamp;
+		}
+	}
+	return null;
+}
+
+function getTrendStartX(drawing: DrawingObject): number | null {
+	if (drawing.kind !== 'trend' || !drawing.startAnchorKind) return null;
+	const mappedTime =
+		findMatchingLtfTrendAnchorTime(drawing, drawing.start, drawing.startAnchorKind) ??
+		drawing.start.time;
+	return timeToX(mappedTime) ?? getSegmentStartX(drawing, mappedTime);
+}
+
+function getTrendEndX(drawing: DrawingObject, endTime: UTCTimestamp): number | null {
+	if (drawing.kind !== 'trend' || !drawing.end || !drawing.startAnchorKind) return null;
+	const endAnchorKind = drawing.startAnchorKind === 'high' ? 'low' : 'high';
+	const mappedTime =
+		findMatchingLtfTrendAnchorTime(drawing, drawing.end, endAnchorKind) ?? endTime;
+	return timeToX(mappedTime) ?? getSegmentEndX(drawing, mappedTime);
+}
+
 function getSegmentStartX(
 	drawing: DrawingObject,
 	startTime: UTCTimestamp
@@ -345,7 +414,7 @@ function getSegmentStartX(
 
 	const firstLoadedTime = props.candles[0]?.time;
 	if (
-		drawing.kind === 'segment' &&
+		(drawing.kind === 'segment' || drawing.kind === 'trend') &&
 		drawing.sourceTimeframe &&
 		TIMEFRAME_SECONDS[props.timeframe] < TIMEFRAME_SECONDS[drawing.sourceTimeframe] &&
 		firstLoadedTime !== undefined &&
@@ -397,7 +466,9 @@ function resetInteraction(removeDraft = false, clearTool = false) {
 	const mode = dragState;
 	if (
 		removeDraft &&
-		(mode.type === 'draft-segment' || mode.type === 'draft-rect')
+		(mode.type === 'draft-segment' ||
+			mode.type === 'draft-rect' ||
+			mode.type === 'draft-trend')
 	) {
 		commitDrawings(props.drawings.filter((drawing) => drawing.id !== mode.id));
 	}
@@ -519,10 +590,14 @@ function pickRawPoint(event: PointerEvent): PriceTimePoint | null {
 	const rawTime = xToTime(coords.x);
 	const isRightEdgeInteraction =
 		props.activeTool === 'segment' ||
+		props.activeTool === 'trend' ||
 		props.activeTool === 'rectangle' ||
 		dragState.type === 'draft-segment' ||
+		dragState.type === 'draft-trend' ||
 		dragState.type === 'draft-rect' ||
 		dragState.type === 'resize-segment-end' ||
+		dragState.type === 'resize-trend-start' ||
+		dragState.type === 'resize-trend-end' ||
 		dragState.type === 'resize-rect-end' ||
 		dragState.type === 'move-segment' ||
 		dragState.type === 'move-rect';
@@ -578,6 +653,89 @@ function pickPoint(event: PointerEvent, useMagnet: boolean): PriceTimePoint | nu
 	return pickRawPoint(event);
 }
 
+function resolveTrendPoint(
+	event: PointerEvent,
+	requiredKind?: TrendAnchorKind
+): { point: PriceTimePoint; kind: TrendAnchorKind } | null {
+	const coords = getLocalCoords(event);
+	if (!coords) return null;
+
+	let nearestCandle: Candle | null = null;
+	let nearestX = 0;
+	let nearestDistance = Number.POSITIVE_INFINITY;
+	for (const candle of props.candles) {
+		const x = timeToX(candle.time as UTCTimestamp);
+		if (x === null) continue;
+		const distance = Math.abs(x - coords.x);
+		if (distance < nearestDistance) {
+			nearestCandle = candle;
+			nearestX = x;
+			nearestDistance = distance;
+		}
+	}
+	if (!nearestCandle || nearestDistance > MAGNET_CONFIG.horizontalSnapPx) {
+		clearMagnetTarget();
+		return null;
+	}
+
+	const candidates: ReadonlyArray<{ kind: TrendAnchorKind; price: number }> = [
+		{ kind: 'high', price: nearestCandle.high },
+		{ kind: 'low', price: nearestCandle.low },
+	];
+	let nearest: { kind: TrendAnchorKind; price: number; y: number; distance: number } | null =
+		null;
+	for (const candidate of candidates) {
+		if (requiredKind && candidate.kind !== requiredKind) continue;
+		const y = priceToY(candidate.price);
+		if (y === null) continue;
+		const distance = Math.abs(y - coords.y);
+		if (distance <= MAGNET_CONFIG.pixelRadius && (!nearest || distance < nearest.distance)) {
+			nearest = { ...candidate, y, distance };
+		}
+	}
+	if (!nearest) {
+		clearMagnetTarget();
+		return null;
+	}
+
+	magnetTarget.value = {
+		x: nearestX,
+		y: nearest.y,
+		price: nearest.price,
+		kind: nearest.kind,
+	};
+	return {
+		point: { time: nearestCandle.time as UTCTimestamp, price: nearest.price },
+		kind: nearest.kind,
+	};
+}
+
+function updateTrendDraft(point: PriceTimePoint) {
+	const mode = dragState;
+	if (mode.type !== 'draft-trend' || Number(point.time) === Number(mode.start.time)) return;
+	const trendDirection = getTrendDirection(mode.start, point, mode.startAnchorKind);
+	if (!trendDirection) return;
+	const existing = props.drawings.find((drawing) => drawing.id === mode.id);
+	const drawing: DrawingObject =
+		existing ?? {
+			id: mode.id,
+			symbol: props.symbol,
+			kind: 'trend',
+			start: mode.start,
+			end: point,
+			startAnchorKind: mode.startAnchorKind,
+			trendDirection,
+			sourceTimeframe: props.timeframe,
+			style: { ...DEFAULT_DRAWING_STYLE, color: getTrendColor(trendDirection), label: '' },
+		};
+	if (existing) {
+		applyDragUpdate(point, point.price);
+		return;
+	}
+	const updated = updateDrawingForDrag(drawing, mode, point, point.price);
+	if (updated) commitDrawings([...props.drawings, updated]);
+}
+
 function buildInitialStyle(kind: DrawingKind): DrawingObject['style'] {
 	if (props.activePreset && props.activePreset.kind === kind) {
 		return {
@@ -597,6 +755,31 @@ function commitDrawings(next: DrawingObject[]) {
 function handleOverlayPointerDown(event: PointerEvent) {
 	if (event.button !== 0) return;
 	if (props.activeTool === 'none') return;
+
+	if (props.activeTool === 'trend') {
+		if (
+			props.drawings.length >= 20 ||
+			props.drawings.filter((drawing) => drawing.kind === 'trend').length >=
+				MAX_TRENDS_PER_SYMBOL
+		) {
+			emit('clear-tool');
+			return;
+		}
+		const anchor = resolveTrendPoint(event);
+		if (!anchor) return;
+		const id = `trend_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+		selectedId.value = id;
+		focusedId.value = null;
+		dragDidMove = false;
+		dragState = {
+			type: 'draft-trend',
+			id,
+			start: anchor.point,
+			startAnchorKind: anchor.kind,
+		};
+		capturePointer(event);
+		return;
+	}
 
 	const isPositionTool =
 		props.activeTool === 'position-buy' || props.activeTool === 'position-sell';
@@ -740,6 +923,46 @@ function handleOverlayPointerDown(event: PointerEvent) {
 		dragState = { type: 'draft-segment', id, start: point };
 		capturePointer(event);
 	}
+}
+
+function handleTrendShapePointerDown(event: PointerEvent, item: DrawingObject) {
+	if (event.button !== 0 || props.activeTool !== 'none') return;
+	event.stopPropagation();
+	selectedId.value = item.id;
+	focusedId.value = null;
+}
+
+function handleTrendEndpointPointerDown(
+	event: PointerEvent,
+	item: DrawingObject,
+	endpoint: 'start' | 'end'
+) {
+	if (event.button !== 0 || props.activeTool !== 'none' || !canEditDrawing(item)) return;
+	if (item.kind !== 'trend' || !item.end || !item.startAnchorKind) return;
+	event.stopPropagation();
+	selectedId.value = item.id;
+	focusedId.value = null;
+	dragDidMove = false;
+	const anchorKind =
+		endpoint === 'start'
+			? item.startAnchorKind
+			: item.startAnchorKind === 'high'
+				? 'low'
+				: 'high';
+	dragState = {
+		type: endpoint === 'start' ? 'resize-trend-start' : 'resize-trend-end',
+		id: item.id,
+		anchorKind,
+	};
+	capturePointer(event);
+}
+
+function handleTrendStartPointerDown(event: PointerEvent, item: DrawingObject) {
+	handleTrendEndpointPointerDown(event, item, 'start');
+}
+
+function handleTrendEndPointerDown(event: PointerEvent, item: DrawingObject) {
+	handleTrendEndpointPointerDown(event, item, 'end');
 }
 
 function handleShapePointerDown(event: PointerEvent, item: DrawingObject) {
@@ -918,6 +1141,21 @@ function handlePointerMove(event: PointerEvent) {
 		return;
 	}
 
+	if (dragState.type === 'draft-trend') {
+		const requiredKind = dragState.startAnchorKind === 'high' ? 'low' : 'high';
+		const anchor = resolveTrendPoint(event, requiredKind);
+		if (anchor && Number(anchor.point.time) !== Number(dragState.start.time)) {
+			updateTrendDraft(anchor.point);
+		}
+		return;
+	}
+
+	if (dragState.type === 'resize-trend-start' || dragState.type === 'resize-trend-end') {
+		const anchor = resolveTrendPoint(event, dragState.anchorKind);
+		if (anchor) applyDragUpdate(anchor.point, anchor.point.price);
+		return;
+	}
+
 	if (
 		dragState.type === 'resize-buy-sell-level'
 	) {
@@ -994,6 +1232,32 @@ function applyDragUpdate(point: PriceTimePoint, snappedPrice?: number) {
 
 function handlePointerUp(event: PointerEvent) {
 	const mode = dragState;
+	if (event.type === 'pointerup' && mode.type === 'draft-trend') {
+		const requiredKind = mode.startAnchorKind === 'high' ? 'low' : 'high';
+		const anchor = resolveTrendPoint(event, requiredKind);
+		if (anchor && Number(anchor.point.time) !== Number(mode.start.time)) {
+			updateTrendDraft(anchor.point);
+		}
+		const completed = props.drawings.some((drawing) => drawing.id === mode.id);
+		if (completed) {
+			emit('clear-tool');
+			resetInteraction();
+		} else {
+			resetInteraction(true, true);
+		}
+		return;
+	}
+	if (
+		event.type === 'pointerup' &&
+		(mode.type === 'resize-trend-start' || mode.type === 'resize-trend-end')
+	) {
+		if (dragDidMove) {
+			const anchor = resolveTrendPoint(event, mode.anchorKind);
+			if (anchor) applyDragUpdate(anchor.point, anchor.point.price);
+		}
+		resetInteraction();
+		return;
+	}
 	if (event.type === 'pointerup' && dragDidMove) {
 		const usesMagnet =
 			mode.type === 'move-ray' ||
@@ -1015,7 +1279,11 @@ function handlePointerUp(event: PointerEvent) {
 			);
 		}
 	}
-	if (dragState.type === 'draft-rect' || dragState.type === 'draft-segment') {
+	if (
+		dragState.type === 'draft-rect' ||
+		dragState.type === 'draft-segment' ||
+		dragState.type === 'draft-trend'
+	) {
 		emit('clear-tool');
 	}
 	resetInteraction();
@@ -1067,10 +1335,13 @@ function updateSelectedStyle(patch: Partial<DrawingObject['style']>) {
 	if (!selectedId.value) return;
 	const id = selectedId.value;
 	const drawing = props.drawings.find((item) => item.id === id);
-	if (!drawing || !canEditDrawing(drawing)) return;
+	if (!drawing || (!canEditDrawing(drawing) && drawing.kind !== 'trend')) return;
+	const stylePatch = drawing.kind === 'trend'
+		? { lineWidth: patch.lineWidth }
+		: patch;
 	commitDrawings(
 		props.drawings.map((d) =>
-			d.id === id ? { ...d, style: { ...d.style, ...patch } } : d
+			d.id === id ? { ...d, style: { ...d.style, ...stylePatch } } : d
 		)
 	);
 }
@@ -1084,7 +1355,7 @@ function deleteSelected() {
 	if (!selectedId.value) return;
 	const id = selectedId.value;
 	const drawing = props.drawings.find((item) => item.id === id);
-	if (!drawing || !canEditDrawing(drawing)) return;
+	if (!drawing || (!canEditDrawing(drawing) && drawing.kind !== 'trend')) return;
 	selectedId.value = null;
 	commitDrawings(props.drawings.filter((d) => d.id !== id));
 }
@@ -1118,8 +1389,10 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 		rightEdge: Math.max(0, paneWidth),
 		projectedStartTime: (drawing) =>
 			findMatchingLtfAnchorTime(drawing) ?? drawing.start.time,
+		trendStartX: (drawing) => getTrendStartX(drawing),
 		segmentStartX: getSegmentStartX,
 		segmentEndX: getSegmentEndX,
+		trendEndX: getTrendEndX,
 		buySellStartX: getBuySellX,
 		buySellEndX: getBuySellX,
 	});
@@ -1128,7 +1401,8 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 watch(
 	() => [props.chart, props.series, props.symbol, props.timeframe],
 	() => {
-		releaseCapturedPointer();
+		if (dragState.type === 'draft-trend') resetInteraction(true, true);
+		else releaseCapturedPointer();
 		selectedId.value = null;
 		focusedId.value = null;
 		buySellResizeGuideY.value = null;
@@ -1228,6 +1502,13 @@ onBeforeUnmount(() => {
 			</g>
 
 			<g v-for="shape in computedShapes" :key="shape.item.id" class="pointer-events-auto cursor-move">
+				<TrendDrawing v-if="shape.kind === 'trend'" :item="shape.item" :x1="shape.x1" :y1="shape.y1"
+					:x2="shape.x2" :y2="shape.y2" :mid-x="shape.midX" :mid-y="shape.midY"
+					:selected="selectedId === shape.item.id" :editable="canEditDrawing(shape.item)"
+					@shape-pointer-down="handleTrendShapePointerDown"
+					@start-handle-pointer-down="handleTrendStartPointerDown"
+					@end-handle-pointer-down="handleTrendEndPointerDown" />
+
 				<RayDrawing v-if="shape.kind === 'ray'" :item="shape.item" :x1="shape.x1" :y1="shape.y1" :x2="shape.x2"
 					:y2="shape.y2" @shape-pointer-down="handleShapePointerDown" :focused="focusedId === shape.item.id" />
 

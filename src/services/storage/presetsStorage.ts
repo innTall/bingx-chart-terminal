@@ -8,11 +8,11 @@ function isDrawingPresetKind(kind: unknown): kind is DrawingPreset['kind'] {
 }
 
 export function formatDefaultPresetName(
-  kind: Exclude<DrawingKind, 'buy_sell'>,
+  kind: Exclude<DrawingKind, 'buy_sell' | 'trend'>,
   timeframe: string,
   direction?: 'up' | 'down'
 ): string {
-  const kindMap: Record<Exclude<DrawingKind, 'fibo' | 'buy_sell'>, string> = {
+  const kindMap: Record<Exclude<DrawingKind, 'fibo' | 'buy_sell' | 'trend'>, string> = {
     segment: 'Seg',
     ray: 'Ray',
     rectangle: 'Rect',

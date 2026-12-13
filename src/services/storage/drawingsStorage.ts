@@ -1,8 +1,12 @@
-import type { DrawingObject } from '../../types/drawings';
+import {
+	getTrendColor,
+	type DrawingObject,
+} from '../../types/drawings';
 import { TIMEFRAMES } from '../../config/watchlist';
 
 const LS_PREFIX = 'rm_chart:drawings:v1:';
 const MAX_OBJECTS_PER_SYMBOL = 20;
+const MAX_TRENDS_PER_SYMBOL = 8;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -22,12 +26,13 @@ function isPriceTimePoint(
 	);
 }
 
-function hasLabel(item: unknown): item is DrawingObject {
+function isValidDrawing(item: unknown): item is DrawingObject {
 	if (!isRecord(item) || !isRecord(item.style)) return false;
 	if (
 		item.kind !== 'ray' &&
 		item.kind !== 'rectangle' &&
 		item.kind !== 'segment' &&
+		item.kind !== 'trend' &&
 		item.kind !== 'fibo' &&
 		item.kind !== 'buy_sell'
 	) {
@@ -61,6 +66,28 @@ function hasLabel(item: unknown): item is DrawingObject {
 			isPriceTimePoint(item.end) &&
 			typeof sourceTimeframe === 'string' &&
 			TIMEFRAMES.includes(sourceTimeframe as (typeof TIMEFRAMES)[number]);
+	const trendDirection =
+		item.kind === 'trend' &&
+		(item.startAnchorKind === 'high' || item.startAnchorKind === 'low') &&
+		isPriceTimePoint(item.start) &&
+		isPriceTimePoint(item.end)
+			? item.start.time === item.end.time
+				? null
+				: (item.startAnchorKind === 'high'
+						? item.start.time < item.end.time
+						: item.end.time < item.start.time)
+					? 'TrendDOWN'
+					: 'TrendUP'
+			: null;
+	const validTrend =
+		item.kind !== 'trend' ||
+		(item.startAnchorKind === 'high' || item.startAnchorKind === 'low') &&
+			(item.trendDirection === 'TrendUP' || item.trendDirection === 'TrendDOWN') &&
+			item.trendDirection === trendDirection &&
+			item.end !== undefined &&
+			typeof sourceTimeframe === 'string' &&
+			TIMEFRAMES.includes(sourceTimeframe as (typeof TIMEFRAMES)[number]) &&
+			item.style.color === getTrendColor(item.trendDirection);
 	return (
 		typeof item.id === 'string' &&
 		item.id.length > 0 &&
@@ -71,6 +98,7 @@ function hasLabel(item: unknown): item is DrawingObject {
 		validDirection &&
 		validFiboAnchors &&
 		validBuySell &&
+		validTrend &&
 		(sourceTimeframe === undefined ||
 			(typeof sourceTimeframe === 'string' &&
 				TIMEFRAMES.includes(sourceTimeframe as (typeof TIMEFRAMES)[number]))) &&
@@ -80,13 +108,20 @@ function hasLabel(item: unknown): item is DrawingObject {
 		Number.isFinite(style.lineWidth) &&
 		style.lineWidth > 0 &&
 		typeof style.label === 'string' &&
-		style.label.trim().length > 0
+		(item.kind === 'trend' ? style.label === '' : style.label.trim().length > 0)
 	);
 }
 
-function filterLabeledDrawings(items: unknown): DrawingObject[] {
+function filterValidDrawings(items: unknown): DrawingObject[] {
 	if (!Array.isArray(items)) return [];
-	return items.filter(hasLabel);
+	let trendCount = 0;
+	return items.filter((item) => {
+		if (!isValidDrawing(item)) return false;
+		if (item.kind !== 'trend') return true;
+		if (trendCount >= MAX_TRENDS_PER_SYMBOL) return false;
+		trendCount += 1;
+		return true;
+	});
 }
 
 function getStorageKey(symbol: string): string {
@@ -98,7 +133,7 @@ export function loadDrawingsForSymbol(symbol: string): DrawingObject[] {
 		const raw = window.localStorage.getItem(getStorageKey(symbol));
 		if (!raw) return [];
 		const parsed = JSON.parse(raw) as unknown;
-		return filterLabeledDrawings(parsed).slice(0, MAX_OBJECTS_PER_SYMBOL);
+		return filterValidDrawings(parsed).slice(0, MAX_OBJECTS_PER_SYMBOL);
 	} catch {
 		return [];
 	}
@@ -106,8 +141,7 @@ export function loadDrawingsForSymbol(symbol: string): DrawingObject[] {
 
 export function saveDrawingsForSymbol(symbol: string, items: readonly DrawingObject[]): void {
 	try {
-		// В постоянную память символа пишем только элементы с текстовой меткой
-		const bounded = filterLabeledDrawings(items).slice(0, MAX_OBJECTS_PER_SYMBOL);
+		const bounded = filterValidDrawings(items).slice(0, MAX_OBJECTS_PER_SYMBOL);
 		window.localStorage.setItem(getStorageKey(symbol), JSON.stringify(bounded));
 	} catch {
 		// Игнорируем возможные ошибки записи в localStorage (например, квота)
