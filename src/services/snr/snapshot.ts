@@ -1,9 +1,12 @@
+// src/services/snr/snapshot.ts
 import type {
 	SnrSnapshot,
 	SnrSnapshotCandle,
+	SnrSnapshotEntry,
 	SnrSnapshotOriginCandle,
 	SnrSnapshotSelectedItem,
 } from '../../types/snrSnapshot';
+import { normalizeTimeframe, normalizeWatchlistSymbol } from '../../config/watchlist';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -31,7 +34,7 @@ function isOriginCandle(value: unknown): value is SnrSnapshotOriginCandle | null
 	if (!isRecord(value) || !isSnapshotCandle(value)) return false;
 	return (
 		(value.role === 'fractal_pivot' || value.role === 'fvg_c2') &&
-		(value.color === 'cyan' || value.color === 'pink')
+		(value.color === 'gray' || value.color === 'yellow')
 	);
 }
 
@@ -39,6 +42,9 @@ function isSelectedItem(value: unknown): value is SnrSnapshotSelectedItem {
 	if (!isRecord(value) || !isRecord(value.snr_candles)) return false;
 	const snrCandles = value.snr_candles;
 	return (
+		(value.source_kind === undefined ||
+			value.source_kind === 'fractal' ||
+			value.source_kind === 'fvg') &&
 		(value.side === 'long' || value.side === 'short') &&
 		typeof value.signal_type === 'string' &&
 		(value.detail_type === null || typeof value.detail_type === 'string') &&
@@ -54,10 +60,9 @@ function isSelectedItem(value: unknown): value is SnrSnapshotSelectedItem {
 	);
 }
 
-export function parseSnrSnapshot(value: unknown): SnrSnapshot | null {
+function parseSnapshotEntry(value: unknown): SnrSnapshotEntry | null {
 	if (!isRecord(value)) return null;
 	if (
-		typeof value.generated_at !== 'string' ||
 		typeof value.symbol !== 'string' ||
 		typeof value.timeframe !== 'string' ||
 		typeof value.unclosed_candle_excluded !== 'boolean' ||
@@ -65,6 +70,9 @@ export function parseSnrSnapshot(value: unknown): SnrSnapshot | null {
 	) {
 		return null;
 	}
+	const symbol = normalizeWatchlistSymbol(value.symbol);
+	const timeframe = normalizeTimeframe(value.timeframe);
+	if (!symbol || !timeframe) return null;
 
 	const selected: SnrSnapshotSelectedItem[] = [];
 	for (const item of value.selected) {
@@ -73,12 +81,63 @@ export function parseSnrSnapshot(value: unknown): SnrSnapshot | null {
 	}
 
 	return {
-		generated_at: value.generated_at,
-		symbol: value.symbol,
-		timeframe: value.timeframe,
+		symbol,
+		timeframe,
 		unclosed_candle_excluded: value.unclosed_candle_excluded,
 		selected,
 	};
+}
+
+export function parseSnrSnapshot(value: unknown): SnrSnapshot | null {
+	if (!isRecord(value)) return null;
+	if (
+		typeof value.generated_at !== 'string' ||
+		typeof value.unclosed_candle_excluded !== 'boolean' ||
+		!isRecord(value.snapshots)
+	) {
+		return null;
+	}
+
+	const snapshots: Record<string, Record<string, SnrSnapshotEntry>> = {};
+	for (const [rawSymbol, tfMap] of Object.entries(value.snapshots)) {
+		if (!isRecord(tfMap)) return null;
+		const symbol = normalizeWatchlistSymbol(rawSymbol);
+		if (!symbol || Object.hasOwn(snapshots, symbol)) return null;
+		const parsedTfMap: Record<string, SnrSnapshotEntry> = Object.create(null);
+		for (const [tf, rawEntry] of Object.entries(tfMap)) {
+			const entry = parseSnapshotEntry(rawEntry);
+			const timeframe = normalizeTimeframe(tf);
+			if (
+				!entry ||
+				entry.symbol !== symbol ||
+				entry.timeframe !== timeframe ||
+				Object.hasOwn(parsedTfMap, timeframe)
+			) {
+				return null;
+			}
+			parsedTfMap[timeframe] = entry;
+		}
+		snapshots[symbol] = parsedTfMap;
+	}
+
+	return {
+		generated_at: value.generated_at,
+		unclosed_candle_excluded: value.unclosed_candle_excluded,
+		snapshots,
+	};
+}
+
+export function selectSnrSnapshotEntry(
+	snapshot: SnrSnapshot | null,
+	symbol: string,
+	timeframe: string,
+): SnrSnapshotEntry | null {
+	if (!snapshot) return null;
+	const normSymbol = normalizeWatchlistSymbol(symbol);
+	if (!normSymbol) return null;
+	const byTf = snapshot.snapshots[normSymbol];
+	if (!byTf) return null;
+	return byTf[normalizeTimeframe(timeframe)] ?? null;
 }
 
 export async function fetchSnrSnapshot(): Promise<SnrSnapshot | null> {

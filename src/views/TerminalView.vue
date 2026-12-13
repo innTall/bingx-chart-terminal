@@ -79,6 +79,7 @@ const triggeredAlerts = ref<TriggeredAlertEvent[]>([]);
 const candles = ref<Candle[]>([]);
 const latestCandle = ref<Candle | null>(null);
 const snrSnapshot = ref<SnrSnapshot | null>(null);
+const snrSnapshotError = ref<boolean>(false);
 const loadingCandles = ref<boolean>(false);
 const candleError = ref<string | null>(null);
 const contractError = ref<string | null>(null);
@@ -105,6 +106,10 @@ let alertPricesTimerId: number | null = null;
 let snrSnapshotTimerId: number | null = null;
 let alertPricePolling = false;
 let snrSnapshotPolling = false;
+let watchlistPricePolling = false;
+let watchlistPriceRefreshPending = false;
+let isDisposed = false;
+let watchlistWriteQueue: Promise<void> = Promise.resolve();
 const previousAlertPrices = new Map<string, number>();
 
 function parseWatchlist(payload: unknown): string[] | null {
@@ -134,12 +139,13 @@ function updateWatchlist(nextSymbols: string[], persistToDisk: boolean) {
 		console.error('Failed to save watchlist to localStorage', error);
 	}
 	if (persistToDisk) {
-		void fetch('/api/watchlist', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(nextSymbols),
-		})
-			.then((response) => {
+		watchlistWriteQueue = watchlistWriteQueue
+			.then(async () => {
+				const response = await fetch('/api/watchlist', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(nextSymbols),
+				});
 				if (!response.ok) throw new Error(`Watchlist write failed (${response.status})`);
 			})
 			.catch((error: unknown) => {
@@ -173,7 +179,7 @@ async function initializeWatchlist() {
 
 	let initialSymbols: string[] = [...WATCHLIST_SYMBOLS];
 	try {
-		const response = await fetch('/api/watchlist');
+		const response = await fetch('/api/watchlist', { cache: 'no-store' });
 		if (!response.ok) throw new Error(`Watchlist read failed (${response.status})`);
 		const diskSymbols = parseWatchlist((await response.json()) as unknown);
 		if (!diskSymbols) throw new Error('Invalid watchlist.json payload');
@@ -349,6 +355,7 @@ async function pollActiveAlertPrices() {
 		const pricesBySymbol = await Promise.all(
 			targetSymbols.map((symbol) => fetchBingxPrices([symbol]))
 		);
+		if (isDisposed) return;
 		const currentPrices = Object.assign({}, ...pricesBySymbol);
 		let nextAlerts = alerts.value;
 		const newEvents: TriggeredAlertEvent[] = [];
@@ -405,8 +412,13 @@ async function refreshSnrSnapshot() {
 	if (snrSnapshotPolling) return;
 	snrSnapshotPolling = true;
 	try {
-		snrSnapshot.value = await fetchSnrSnapshot();
+		const snapshot = await fetchSnrSnapshot();
+		if (isDisposed) return;
+		snrSnapshot.value = snapshot;
+		snrSnapshotError.value = false;
 	} catch (error) {
+		if (isDisposed) return;
+		snrSnapshotError.value = true;
 		console.error('Failed to load snr_snapshot.json', error);
 	} finally {
 		snrSnapshotPolling = false;
@@ -448,20 +460,36 @@ function handleDeletePreset(presetId: string) {
 	}
 }
 
-async function refreshWatchlistPrices(targetSymbols = symbols.value.map((item) => item.symbol)) {
+async function refreshWatchlistPrices(
+	targetSymbols: string[] = symbols.value.map((item) => item.symbol)
+) {
 	if (targetSymbols.length === 0) {
 		persistWatchlistPrices();
 		return;
 	}
+	if (isDisposed) return;
+	if (watchlistPricePolling) {
+		watchlistPriceRefreshPending = true;
+		return;
+	}
+
+	watchlistPricePolling = true;
 	try {
 		const pricesMap = await fetchBingxPrices(targetSymbols);
+		if (isDisposed) return;
 		symbols.value = symbols.value.map((item) => {
 			const nextPrice = pricesMap[item.symbol];
 			return nextPrice !== undefined ? { ...item, price: nextPrice } : item;
 		});
 		persistWatchlistPrices();
 	} catch (error) {
-		console.error('Failed to refresh watchlist prices', error);
+		if (!isDisposed) console.error('Failed to refresh watchlist prices', error);
+	} finally {
+		watchlistPricePolling = false;
+		if (watchlistPriceRefreshPending && !isDisposed) {
+			watchlistPriceRefreshPending = false;
+			void refreshWatchlistPrices();
+		}
 	}
 }
 
@@ -514,6 +542,8 @@ async function loadContracts() {
 
 async function loadCandles(symbol: string, interval: Timeframe) {
 	activeAbortController?.abort();
+	liveSub?.stop();
+	liveSub = null;
 	const controller = new AbortController();
 	activeAbortController = controller;
 
@@ -592,12 +622,9 @@ async function handleCaptureScreenshot() {
 }
 
 onMounted(async () => {
-	try {
-		window.localStorage.removeItem('rm_chart:watchlist_order:v1');
-	} catch (error) {
-		console.error('Failed to remove legacy watchlist order', error);
-	}
+	isDisposed = false;
 	await initializeWatchlist();
+	if (isDisposed) return;
 	void loadContracts();
 	loadDrawings(activeSymbol.value);
 	alerts.value = loadAllAlerts();
@@ -639,6 +666,7 @@ watch([activeSymbol, activeTimeframe], ([nextSymbol, nextTf]) => {
 });
 
 onBeforeUnmount(() => {
+	isDisposed = true;
 	activeAbortController?.abort();
 	liveSub?.stop();
 	if (pricesTimerId !== null) {
@@ -662,7 +690,10 @@ onBeforeUnmount(() => {
 			:active-source="activeSource" :active-tool="activeTool" :magnet-enabled="magnetEnabled"
 			:fractals-visible="fractalsVisible"
 			:alert-placing="alertPlacing" :contract-error="contractError" :presets="presets"
-			:active-preset-id="activePreset?.id ?? null" @select-timeframe="activeTimeframe = $event"
+			:active-preset-id="activePreset?.id ?? null"
+			:bot-generated-at="snrSnapshot?.generated_at ?? null"
+			:bot-snapshot-error="snrSnapshotError"
+			@select-timeframe="activeTimeframe = $event"
 			@select-source="activeSource = $event" @select-tool="alertPlacing = false; activeTool = $event"
 			@select-preset="activePreset = $event" @delete-preset="handleDeletePreset"
 			@toggle-magnet="magnetEnabled = !magnetEnabled" @toggle-alert-placing="handleToggleAlertPlacing"

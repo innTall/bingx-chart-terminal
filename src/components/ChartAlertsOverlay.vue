@@ -34,6 +34,9 @@ const renderTick = ref<number>(0);
 
 let draggingAlertId: string | null = null;
 let rafId: number | null = null;
+let pollId: number | null = null;
+
+const onSync = () => bumpRender();
 
 function bumpRender() {
 	if (rafId !== null) return;
@@ -143,19 +146,27 @@ watch(
 	{ deep: true }
 );
 
-onMounted(() => {
-	const onSync = () => bumpRender();
-	props.chart?.timeScale().subscribeVisibleLogicalRangeChange(onSync);
-	window.addEventListener('resize', onSync);
+watch(
+	() => props.chart,
+	(chart, previousChart) => {
+		previousChart?.timeScale().unsubscribeVisibleLogicalRangeChange(onSync);
+		chart?.timeScale().subscribeVisibleLogicalRangeChange(onSync);
+	},
+	{ immediate: true }
+);
 
-	const poll = window.setInterval(onSync, 150);
-	onBeforeUnmount(() => {
-		window.clearInterval(poll);
-		window.removeEventListener('resize', onSync);
-	});
+onMounted(() => {
+	window.addEventListener('resize', onSync);
+	pollId = window.setInterval(onSync, 150);
 });
 
 onBeforeUnmount(() => {
+	props.chart?.timeScale().unsubscribeVisibleLogicalRangeChange(onSync);
+	window.removeEventListener('resize', onSync);
+	if (pollId !== null) {
+		window.clearInterval(pollId);
+		pollId = null;
+	}
 	if (rafId !== null) {
 		window.cancelAnimationFrame(rafId);
 		rafId = null;

@@ -1,3 +1,4 @@
+// src/types/snrSnapshot.ts
 export type SnrColor = 'blue' | 'red';
 export type SnrOriginColor = 'gray' | 'yellow';
 
@@ -13,6 +14,7 @@ export interface SnrSnapshotOriginCandle extends SnrSnapshotCandle {
 }
 
 export interface SnrSnapshotSelectedItem {
+	source_kind?: 'fractal' | 'fvg';
 	side: 'long' | 'short';
 	signal_type: string;
 	detail_type: string | null;
@@ -29,10 +31,15 @@ export interface SnrSnapshotSelectedItem {
 	origin_candle: SnrSnapshotOriginCandle | null;
 }
 
-export interface SnrSnapshot {
-	generated_at: string;
+export interface SnrSnapshotEntry {
 	symbol: string;
 	timeframe: string;
 	unclosed_candle_excluded: boolean;
 	selected: SnrSnapshotSelectedItem[];
+}
+
+export interface SnrSnapshot {
+	generated_at: string;
+	unclosed_candle_excluded: boolean;
+	snapshots: Record<string, Record<string, SnrSnapshotEntry>>;
 }

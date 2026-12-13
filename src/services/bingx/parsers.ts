@@ -1,20 +1,11 @@
 import type { UTCTimestamp } from 'lightweight-charts';
 import type { Candle } from '../../types/market';
+import { toUnixSeconds as parseUnixSeconds } from '../../utils/unixTime';
 
 export interface TickerPrice {
   symbol: string;
   price: number;
   updatedAt: number;
-}
-
-function toUnixSeconds(rawTime: unknown): UTCTimestamp | null {
-  const num = typeof rawTime === 'number' ? rawTime : Number(rawTime);
-  if (!Number.isFinite(num) || num <= 0) {
-    return null;
-  }
-  // Если значение похоже на миллисекунды (13+ цифр), переводим в секунды
-  const seconds = num > 1e11 ? Math.floor(num / 1000) : Math.floor(num);
-  return seconds as UTCTimestamp;
 }
 
 function toPositiveNumber(rawValue: unknown): number | null {
@@ -25,7 +16,8 @@ function toPositiveNumber(rawValue: unknown): number | null {
 function parseSingleKline(item: unknown): Candle | null {
   if (Array.isArray(item)) {
     // Частый формат: [time, open, high, low, close, volume, ...]
-    const time = toUnixSeconds(item[0]);
+    const seconds = parseUnixSeconds(item[0]);
+    const time = seconds === null ? null : seconds as UTCTimestamp;
     const open = toPositiveNumber(item[1]);
     const high = toPositiveNumber(item[2]);
     const low = toPositiveNumber(item[3]);
@@ -39,7 +31,8 @@ function parseSingleKline(item: unknown): Candle | null {
 
   if (item && typeof item === 'object') {
     const row = item as Record<string, unknown>;
-    const time = toUnixSeconds(row.time ?? row.t ?? row.timestamp);
+    const seconds = parseUnixSeconds(row.time ?? row.t ?? row.timestamp);
+    const time = seconds === null ? null : seconds as UTCTimestamp;
     const open = toPositiveNumber(row.open ?? row.o);
     const high = toPositiveNumber(row.high ?? row.h);
     const low = toPositiveNumber(row.low ?? row.l);

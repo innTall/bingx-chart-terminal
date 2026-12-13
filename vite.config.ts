@@ -42,6 +42,7 @@ function snrSnapshotFileApi(): Plugin {
             response.end(JSON.stringify({ error: 'snr_snapshot.json not found' }))
             return
           }
+          console.error('Unable to read snr_snapshot.json', error)
           response.statusCode = 500
           response.end(JSON.stringify({ error: 'Unable to read snr_snapshot.json' }))
         }
@@ -76,12 +77,19 @@ function watchlistFileApi(): Plugin {
         }
 
         response.setHeader('Content-Type', 'application/json; charset=utf-8')
+        response.setHeader('Cache-Control', 'no-store')
         if (request.method === 'GET') {
           try {
             const contents = await readFile(watchlistPath, 'utf8')
             response.statusCode = 200
             response.end(contents)
-          } catch {
+          } catch (error) {
+            if (isMissingFile(error)) {
+              response.statusCode = 404
+              response.end(JSON.stringify({ error: 'watchlist.json not found' }))
+              return
+            }
+            console.error('Unable to read watchlist.json', error)
             response.statusCode = 500
             response.end(JSON.stringify({ error: 'Unable to read watchlist.json' }))
           }
@@ -119,6 +127,7 @@ function watchlistFileApi(): Plugin {
             response.end(JSON.stringify({ error: 'Invalid JSON payload' }))
             return
           }
+          console.error('Unable to write watchlist.json', error)
           response.statusCode = 500
           response.end(JSON.stringify({ error: 'Unable to write watchlist.json' }))
         }

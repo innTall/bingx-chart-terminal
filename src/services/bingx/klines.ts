@@ -1,6 +1,7 @@
 import type { UTCTimestamp } from 'lightweight-charts';
 import { BINGX_CONFIG, type Timeframe } from '../../config/watchlist';
 import type { Candle } from '../../types/market';
+import { toUnixSeconds } from '../../utils/unixTime';
 import { bingxGet } from './http';
 
 export interface FetchKlinesParams {
@@ -17,13 +18,6 @@ function toBingxInterval(interval: Timeframe): string {
   return normalized.toLowerCase();
 }
 
-function toUnixSeconds(rawTime: unknown): UTCTimestamp | null {
-  const num = typeof rawTime === 'number' ? rawTime : Number(rawTime);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  const seconds = num > 1e11 ? Math.floor(num / 1000) : Math.floor(num);
-  return seconds as UTCTimestamp;
-}
-
 function toPositiveNumber(rawValue: unknown): number | null {
   const num = typeof rawValue === 'number' ? rawValue : Number(rawValue);
   return Number.isFinite(num) && num > 0 ? num : null;
@@ -37,7 +31,8 @@ function normalizeV3Klines(rawData: unknown, limit: number): Candle[] {
     if (!item || typeof item !== 'object') continue;
     const row = item as Record<string, unknown>;
 
-    const time = toUnixSeconds(row.time);
+    const seconds = toUnixSeconds(row.time);
+    const time = seconds === null ? null : seconds as UTCTimestamp;
     const open = toPositiveNumber(row.open);
     const high = toPositiveNumber(row.high);
     const low = toPositiveNumber(row.low);

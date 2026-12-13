@@ -1,3 +1,4 @@
+<!-- src/components/ChartDrawingsOverlay.vue -->
 <script setup lang="ts">
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -18,7 +19,12 @@ import {
 	type PriceTimePoint,
 } from '../types/drawings';
 import type { Candle } from '../types/market';
-import type { SnrSnapshot, SnrSnapshotCandle } from '../types/snrSnapshot';
+import type {
+	SnrSnapshot,
+	SnrSnapshotCandle,
+	SnrSnapshotEntry,
+} from '../types/snrSnapshot';
+import { selectSnrSnapshotEntry } from '../services/snr/snapshot';
 import {
 	MAGNET_CONFIG,
 	resolveMagnetState,
@@ -38,6 +44,7 @@ import {
 } from '../utils/drawingGeometry';
 import { updateDrawingForDrag, type DragMode } from '../utils/drawingDrag';
 import { formatCompactPrice } from '../utils/priceFormatting';
+import { toUnixSeconds } from '../utils/unixTime';
 
 const props = defineProps<{
 	chart: IChartApi | null;
@@ -74,6 +81,9 @@ const pendingFiboStart = ref<{
 let dragState: DragMode = { type: 'none' };
 let dragDidMove = false;
 let rafId: number | null = null;
+let pollSyncId: number | null = null;
+
+const onRangeOrSize = () => bumpRender();
 
 interface SnapshotCandleHighlight {
 	id: string;
@@ -105,21 +115,20 @@ const plotWidth = computed(() => {
 	return props.chart?.timeScale().width() ?? overlayRef.value?.clientWidth ?? 0;
 });
 
+const activeSnapshotEntry = computed<SnrSnapshotEntry | null>(() =>
+	selectSnrSnapshotEntry(props.snrSnapshot, props.symbol, props.timeframe)
+);
+
 const activeSnrSelection = computed(() => {
-	const snapshot = props.snrSnapshot;
-	if (
-		!snapshot ||
-		snapshot.symbol !== props.symbol ||
-		snapshot.timeframe !== props.timeframe ||
-		snapshot.selected.length === 0
-	) {
+	const entry = activeSnapshotEntry.value;
+	if (!entry || entry.selected.length === 0) {
 		return null;
 	}
 
-	let selected = snapshot.selected[snapshot.selected.length - 1]!;
+	let selected = entry.selected[entry.selected.length - 1]!;
 	let smallestCandlesAgo = Number.POSITIVE_INFINITY;
 	let hasNumericCandlesAgo = false;
-	for (const item of snapshot.selected) {
+	for (const item of entry.selected) {
 		if (typeof item.candles_ago !== 'number' || !Number.isFinite(item.candles_ago)) {
 			continue;
 		}
@@ -134,15 +143,11 @@ const activeSnrSelection = computed(() => {
 
 const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
 	void renderTick.value;
-	const snapshot = props.snrSnapshot;
+	const entry = activeSnapshotEntry.value;
 	const selected = activeSnrSelection.value;
-	if (
-		!snapshot ||
-		!selected
-	) {
+	if (!entry || !selected) {
 		return [];
 	}
-	const activeSnapshot = snapshot;
 
 	const barSpacing = props.chart?.timeScale().options().barSpacing;
 	const highlightWidth =
@@ -157,7 +162,7 @@ const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
 		reference: SnrSnapshotCandle,
 		color: string,
 	) {
-		const candle = resolveSnrCandle(reference, activeSnapshot);
+		const candle = resolveSnrCandle(reference, entry!);
 		if (!candle) return;
 		const x = timeToX(candle.time as UTCTimestamp);
 		const openY = priceToY(candle.open);
@@ -202,14 +207,14 @@ const snapshotHighlights = computed<SnapshotCandleHighlight[]>(() => {
 
 const snrPriceGuides = computed<SnrPriceGuide[]>(() => {
 	void renderTick.value;
-	const snapshot = props.snrSnapshot;
+	const entry = activeSnapshotEntry.value;
 	const selected = activeSnrSelection.value;
-	if (!snapshot || !selected) return [];
+	if (!entry || !selected) return [];
 
 	const anchor =
-		resolveSnrCandle(selected.snr_candles.formation, snapshot) ??
-		resolveSnrCandle(selected.snr_candles.kl_right, snapshot) ??
-		resolveSnrCandle(selected.snr_candles.kl_left, snapshot);
+		resolveSnrCandle(selected.snr_candles.formation, entry) ??
+		resolveSnrCandle(selected.snr_candles.kl_right, entry) ??
+		resolveSnrCandle(selected.snr_candles.kl_left, entry);
 	if (!anchor) return [];
 	const anchorX = timeToX(anchor.time as UTCTimestamp);
 	if (anchorX === null || !Number.isFinite(anchorX)) return [];
@@ -258,20 +263,18 @@ function canEditDrawing(drawing: DrawingObject): boolean {
 	return TIMEFRAME_SECONDS[props.timeframe] >= TIMEFRAME_SECONDS[drawing.sourceTimeframe];
 }
 
-function toUnixSeconds(timestamp: number): number {
-	return Math.abs(timestamp) >= 100_000_000_000 ? timestamp / 1000 : timestamp;
-}
-
 function resolveSnrCandle(
 	reference: SnrSnapshotCandle,
-	snapshot: SnrSnapshot,
+	entry: SnrSnapshotEntry,
 ): Candle | null {
 	if (reference.timestamp !== null) {
 		const targetTime = toUnixSeconds(reference.timestamp);
-		const match = props.candles.find(
-			(candle) => toUnixSeconds(candle.time) === targetTime,
-		);
-		if (match) return match;
+		if (targetTime !== null) {
+			const match = props.candles.find(
+				(candle) => toUnixSeconds(candle.time) === targetTime,
+			);
+			if (match) return match;
+		}
 	}
 
 	if (reference.closed_index === null) return null;
@@ -281,7 +284,7 @@ function resolveSnrCandle(
 		!!lastCandle &&
 		props.latestCandle.time === lastCandle.time;
 	const closedCandles =
-		snapshot.unclosed_candle_excluded && latestIsChartTail
+		entry.unclosed_candle_excluded && latestIsChartTail
 			? props.candles.slice(0, -1)
 			: props.candles;
 	const index = closedCandles.length + reference.closed_index;
@@ -399,7 +402,14 @@ function timeToX(time: UTCTimestamp): number | null {
 		if (x !== null) return x;
 		const lastX = timeToCoordinate(props.chart, lastCandle.time);
 		const barSpacing = props.chart?.timeScale().options().barSpacing;
-		if (lastX === null || typeof barSpacing !== 'number') return null;
+		if (
+			lastX === null ||
+			typeof barSpacing !== 'number' ||
+			!Number.isFinite(barSpacing) ||
+			barSpacing <= 0
+		) {
+			return null;
+		}
 		return lastX + barsAfterLast * barSpacing;
 	}
 
@@ -419,7 +429,14 @@ function getBuySellX(_drawing: DrawingObject, time: UTCTimestamp): number | null
 	if (!lastCandle || Number(time) < lastCandle.time) return null;
 	const lastX = timeToCoordinate(props.chart, lastCandle.time);
 	const barSpacing = props.chart?.timeScale().options().barSpacing;
-	if (lastX === null || typeof barSpacing !== 'number' || barSpacing <= 0) return null;
+	if (
+		lastX === null ||
+		typeof barSpacing !== 'number' ||
+		!Number.isFinite(barSpacing) ||
+		barSpacing <= 0
+	) {
+		return null;
+	}
 	return (
 		lastX +
 		((Number(time) - lastCandle.time) / TIMEFRAME_SECONDS[props.timeframe]) * barSpacing
@@ -435,7 +452,8 @@ function formatPositionPrice(price: number): string {
 }
 
 function formatPositionLevelLabel(label: 'TP' | 'SL', price: number, entry: number): string {
-	const percentage = (Math.abs(price - entry) / Math.abs(entry)) * 100;
+	const percentage =
+		entry !== 0 && Number.isFinite(entry) ? (Math.abs(price - entry) / Math.abs(entry)) * 100 : 0;
 	const sign = percentage > 0 ? '+' : '';
 	return `${label} ${formatPositionPrice(price)} (${sign}${percentage.toFixed(1)}%)`;
 }
@@ -1047,6 +1065,15 @@ watch(
 );
 
 watch(
+	() => props.chart,
+	(chart, previousChart) => {
+		previousChart?.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeOrSize);
+		chart?.timeScale().subscribeVisibleLogicalRangeChange(onRangeOrSize);
+	},
+	{ immediate: true }
+);
+
+watch(
 	() => props.activeTool,
 	(tool) => {
 		if (
@@ -1076,18 +1103,17 @@ watch(
 );
 
 onMounted(() => {
-	const onRangeOrSize = () => bumpRender();
-	props.chart?.timeScale().subscribeVisibleLogicalRangeChange(onRangeOrSize);
 	window.addEventListener('resize', onRangeOrSize);
-
-	const pollSync = window.setInterval(onRangeOrSize, 120);
-	onBeforeUnmount(() => {
-		window.clearInterval(pollSync);
-		window.removeEventListener('resize', onRangeOrSize);
-	});
+	pollSyncId = window.setInterval(onRangeOrSize, 120);
 });
 
 onBeforeUnmount(() => {
+	props.chart?.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeOrSize);
+	window.removeEventListener('resize', onRangeOrSize);
+	if (pollSyncId !== null) {
+		window.clearInterval(pollSyncId);
+		pollSyncId = null;
+	}
 	if (rafId !== null) {
 		window.cancelAnimationFrame(rafId);
 		rafId = null;
@@ -1106,57 +1132,55 @@ onBeforeUnmount(() => {
 			@pointerdown="handleOverlayPointerDown" @pointermove="handlePointerMove" @pointerup="handlePointerUp"
 			@pointercancel="handlePointerUp" @pointerleave="clearChartCrosshair">
 			<g v-for="highlight in snapshotHighlights" :key="highlight.id" class="pointer-events-none">
-				<rect :x="highlight.x - highlight.width / 2" :y="highlight.top"
-					:width="highlight.width" :height="highlight.height" rx="1"
-					:fill="highlight.color" :fill-opacity="highlight.kind === 'snr' ? 1 : 0.60" />
+				<rect :x="highlight.x - highlight.width / 2" :y="highlight.top" :width="highlight.width"
+					:height="highlight.height" rx="1" :fill="highlight.color"
+					:fill-opacity="highlight.kind === 'snr' ? 1 : 0.60" />
 			</g>
 
 			<g v-for="guide in snrPriceGuides" :key="guide.id" class="pointer-events-none">
-				<line :x1="guide.x1" :x2="guide.x2" :y1="guide.y" :y2="guide.y"
-					:stroke="guide.color" stroke-width="1.5" stroke-dasharray="3 4" />
-				<text :x="guide.x2 + 5" :y="guide.y" :fill="guide.color" font-size="11"
-					font-family="monospace" dominant-baseline="middle">
+				<line :x1="guide.x1" :x2="guide.x2" :y1="guide.y" :y2="guide.y" :stroke="guide.color" stroke-width="1.5"
+					stroke-dasharray="3 4" />
+				<text :x="guide.x2 + 5" :y="guide.y" :fill="guide.color" font-size="11" font-family="monospace"
+					dominant-baseline="middle">
 					{{ guide.label }}
 				</text>
 			</g>
 
 			<g v-for="shape in computedShapes" :key="shape.item.id" class="pointer-events-auto cursor-move">
 				<RayDrawing v-if="shape.kind === 'ray'" :item="shape.item" :x1="shape.x1" :y1="shape.y1" :x2="shape.x2"
-					:y2="shape.y2" @shape-pointer-down="handleShapePointerDown" :focused="focusedId === shape.item.id"/>
+					:y2="shape.y2" @shape-pointer-down="handleShapePointerDown" :focused="focusedId === shape.item.id" />
 
 				<SegmentDrawing v-else-if="shape.kind === 'segment'" :item="shape.item" :x1="shape.x1" :y1="shape.y1"
 					:x2="shape.x2" :end-x="shape.endX" :selected="selectedId === shape.item.id"
-					@shape-pointer-down="handleShapePointerDown" @right-handle-pointer-down="handleSegmentRightPointerDown" :focused="focusedId === shape.item.id"/>
+					@shape-pointer-down="handleShapePointerDown" @right-handle-pointer-down="handleSegmentRightPointerDown"
+					:focused="focusedId === shape.item.id" />
 
-				<RectangleDrawing v-else-if="shape.kind === 'rectangle'" :item="shape.item" :left="shape.left" :top="shape.top" :width="shape.width"
-					:height="shape.height" :selected="selectedId === shape.item.id" @shape-pointer-down="handleShapePointerDown"
-					@right-handle-pointer-down="handleRectRightEdgePointerDown" />
+				<RectangleDrawing v-else-if="shape.kind === 'rectangle'" :item="shape.item" :left="shape.left" :top="shape.top"
+					:width="shape.width" :height="shape.height" :selected="selectedId === shape.item.id"
+					@shape-pointer-down="handleShapePointerDown" @right-handle-pointer-down="handleRectRightEdgePointerDown" />
 
-				<FiboDrawing v-else-if="shape.kind === 'fibo'" :item="shape.item" :left="shape.left"
-					:right="shape.right" :y-top="shape.yTop" :y-mid="shape.yMid" :y-bottom="shape.yBottom"
-					:ray-end="shape.rayEnd" @shape-pointer-down="handleShapePointerDown" />
+				<FiboDrawing v-else-if="shape.kind === 'fibo'" :item="shape.item" :left="shape.left" :right="shape.right"
+					:y-top="shape.yTop" :y-mid="shape.yMid" :y-bottom="shape.yBottom" :ray-end="shape.rayEnd"
+					@shape-pointer-down="handleShapePointerDown" />
 
-				<BuySellDrawing v-else-if="shape.kind === 'buy_sell'" :item="shape.item" :left="shape.left"
-					:right="shape.right" :y-entry="shape.yEntry" :y-target="shape.yTarget" :y-stop="shape.yStop"
-					:y-top="shape.yTop" :y-bottom="shape.yBottom"
+				<BuySellDrawing v-else-if="shape.kind === 'buy_sell'" :item="shape.item" :left="shape.left" :right="shape.right"
+					:y-entry="shape.yEntry" :y-target="shape.yTarget" :y-stop="shape.yStop" :y-top="shape.yTop"
+					:y-bottom="shape.yBottom"
 					:entry-label="formatPositionEntryLabel(shape.entryPrice, shape.targetPrice, shape.stopPrice)"
 					:target-label="formatPositionLevelLabel('TP', shape.targetPrice, shape.entryPrice)"
 					:stop-label="formatPositionLevelLabel('SL', shape.stopPrice, shape.entryPrice)"
-					:selected="selectedId === shape.item.id"
-					@entry-pointer-down="handleBuySellEntryPointerDown"
-					@level-pointer-down="handleBuySellLevelPointerDown"
-					@width-pointer-down="handleBuySellWidthPointerDown" />
+					:selected="selectedId === shape.item.id" @entry-pointer-down="handleBuySellEntryPointerDown"
+					@level-pointer-down="handleBuySellLevelPointerDown" @width-pointer-down="handleBuySellWidthPointerDown" />
 			</g>
 
-			<line v-if="buySellResizeGuideY !== null" x1="0" :x2="plotWidth"
-				:y1="buySellResizeGuideY" :y2="buySellResizeGuideY" stroke="#94a3b8"
-				stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.65"
+			<line v-if="buySellResizeGuideY !== null" x1="0" :x2="plotWidth" :y1="buySellResizeGuideY"
+				:y2="buySellResizeGuideY" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.65"
 				class="pointer-events-none" />
 
 			<!-- Индикатор магнитной привязки к H / L / C при наведении или протягивании конца -->
 			<g v-if="magnetTarget" class="pointer-events-none">
-				<circle :cx="magnetTarget.x" :cy="magnetTarget.y" r="7" fill="rgba(245, 158, 11, 0.16)"
-					stroke="#fbbf24" stroke-width="1.5" />
+				<circle :cx="magnetTarget.x" :cy="magnetTarget.y" r="7" fill="rgba(245, 158, 11, 0.16)" stroke="#fbbf24"
+					stroke-width="1.5" />
 				<circle :cx="magnetTarget.x" :cy="magnetTarget.y" r="2.2" fill="#fde68a" />
 			</g>
 		</svg>

@@ -1,6 +1,7 @@
+<!-- src/components/TopHeader.vue -->
 <script setup lang="ts">
 import { Camera, Bell, ChevronDown, Magnet, Square, Trash2 } from 'lucide-vue-next';
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { TIMEFRAMES, type Timeframe } from '../config/watchlist';
 import type { DrawingKind, DrawingPreset } from '../types/drawings';
 
@@ -36,6 +37,8 @@ const props = defineProps<{
 	alertPlacing: boolean;
 	capturingScreenshot?: boolean;
 	fractalsVisible: boolean;
+	botGeneratedAt?: string | null;
+	botSnapshotError?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -55,6 +58,50 @@ const toolbarRef = ref<HTMLElement | null>(null);
 const openMenuKind = ref<DrawingKind | null>(null);
 const clearControlRef = ref<HTMLElement | null>(null);
 const clearPromptOpen = ref(false);
+const nowTickMs = ref<number>(Date.now());
+let dayCheckTimerId: number | null = null;
+
+function isSameCalendarDay(a: Date, b: Date): boolean {
+	return (
+		a.getFullYear() === b.getFullYear() &&
+		a.getMonth() === b.getMonth() &&
+		a.getDate() === b.getDate()
+	);
+}
+
+const parsedBotDate = computed<Date | null>(() => {
+	const raw = props.botGeneratedAt;
+	if (!raw) return null;
+	const parsed = new Date(raw);
+	return Number.isNaN(parsed.getTime()) ? null : parsed;
+});
+
+const botTimeLabel = computed<string>(() => {
+	const dt = parsedBotDate.value;
+	if (!dt) return '--:--';
+	const hh = String(dt.getHours()).padStart(2, '0');
+	const mm = String(dt.getMinutes()).padStart(2, '0');
+	return `${hh}:${mm}`;
+});
+
+const isBotFresh = computed<boolean>(() => {
+	if (props.botSnapshotError) return false;
+	const dt = parsedBotDate.value;
+	if (!dt) return false;
+	if (dt.getTime() > nowTickMs.value) return false;
+	const nowDate = new Date(nowTickMs.value);
+	return isSameCalendarDay(dt, nowDate);
+});
+
+const botStatusTitle = computed<string>(() => {
+	if (props.botSnapshotError) {
+		return 'Bot snapshot error or unavailable';
+	}
+	const dt = parsedBotDate.value;
+	if (!dt) return 'Bot snapshot time unavailable';
+	const status = isBotFresh.value ? 'Active today' : 'Stale / previous day';
+	return `Bot last update (${status}): ${dt.toLocaleString()}`;
+});
 
 function presetsByKind(kind: DrawingKind): DrawingPreset[] {
 	return props.presets.filter((p) => p.kind === kind);
@@ -122,17 +169,24 @@ function confirmClearDrawings() {
 onMounted(() => {
 	document.addEventListener('pointerdown', handleDocumentPointerDown);
 	document.addEventListener('keydown', handleDocumentKeyDown);
+	dayCheckTimerId = window.setInterval(() => {
+		nowTickMs.value = Date.now();
+	}, 15_000);
 });
 
 onBeforeUnmount(() => {
 	document.removeEventListener('pointerdown', handleDocumentPointerDown);
 	document.removeEventListener('keydown', handleDocumentKeyDown);
+	if (dayCheckTimerId !== null) {
+		window.clearInterval(dayCheckTimerId);
+		dayCheckTimerId = null;
+	}
 });
 </script>
 
 <template>
 	<header class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-		<!-- Левая зона: логотип, символ и таймфрейм -->
+		<!-- Левая зона: логотип, символ, таймфрейм и статус обновления бота -->
 		<div class="flex items-center gap-3">
 			<div class="flex items-center gap-2">
 				<img src="/icon-192x192.svg" alt="RM chart" class="h-6 w-6 shrink-0 object-contain" />
@@ -147,6 +201,15 @@ onBeforeUnmount(() => {
 				</span>
 				<span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-amber-300">
 					{{ activeTimeframe }}
+				</span>
+				<span :title="botStatusTitle"
+					class="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold transition"
+					:class="isBotFresh
+						? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+						: 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+						">
+					<span class="h-1.5 w-1.5 rounded-full" :class="isBotFresh ? 'bg-emerald-400' : 'bg-rose-400'" />
+					{{ botTimeLabel }}
 				</span>
 			</div>
 
@@ -183,14 +246,14 @@ onBeforeUnmount(() => {
 								? 'border-slate-400 bg-slate-600/70 text-slate-100'
 								: 'text-slate-300 hover:border-slate-500 hover:bg-slate-700/70 hover:text-slate-100'
 								" @click="handleDraftClick(tool.kind)">
-							<svg v-if="tool.kind === 'segment'" aria-hidden="true" viewBox="0 0 16 16"
-								class="h-3.5 w-3.5" fill="none">
+							<svg v-if="tool.kind === 'segment'" aria-hidden="true" viewBox="0 0 16 16" class="h-3.5 w-3.5"
+								fill="none">
 								<path d="M3.25 12.25 12.75 3.75" stroke="currentColor" stroke-width="1.5" />
 								<circle cx="3.25" cy="12.25" r="1.75" fill="currentColor" />
 								<circle cx="12.75" cy="3.75" r="1.75" fill="currentColor" />
 							</svg>
-							<svg v-else-if="tool.kind === 'ray'" aria-hidden="true" viewBox="0 0 16 16"
-								class="h-3.5 w-3.5" fill="none">
+							<svg v-else-if="tool.kind === 'ray'" aria-hidden="true" viewBox="0 0 16 16" class="h-3.5 w-3.5"
+								fill="none">
 								<path d="M3.5 8h10" stroke="currentColor" stroke-width="1.5" />
 								<circle cx="3.5" cy="8" r="1.75" fill="currentColor" />
 							</svg>
@@ -233,13 +296,11 @@ onBeforeUnmount(() => {
 				</div>
 
 				<div class="relative flex items-center rounded border border-slate-700/80 bg-neutral-900/80">
-					<button type="button" aria-label="Draw Fibo up range"
-						class="rounded-l px-2 py-1 font-medium transition"
+					<button type="button" aria-label="Draw Fibo up range" class="rounded-l px-2 py-1 font-medium transition"
 						:class="activeTool === 'fibo-up' ? 'bg-emerald-500/20 text-emerald-300' : 'text-emerald-500/80 hover:bg-emerald-500/15 hover:text-emerald-300'"
 						@click="selectFiboDirection('up')">
 						<svg aria-hidden="true" viewBox="0 0 16 16" class="h-4 w-4" fill="none">
-							<path d="M3 4h10M3 8h10M3 12h10" stroke="currentColor" stroke-width="1.5"
-								stroke-linecap="round" />
+							<path d="M3 4h10M3 8h10M3 12h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
 						</svg>
 					</button>
 					<button type="button" aria-label="Draw Fibo down range"
@@ -247,8 +308,7 @@ onBeforeUnmount(() => {
 						:class="activeTool === 'fibo-down' ? 'bg-rose-500/20 text-rose-300' : 'text-rose-500/80 hover:bg-rose-500/15 hover:text-rose-300'"
 						@click="selectFiboDirection('down')">
 						<svg aria-hidden="true" viewBox="0 0 16 16" class="h-4 w-4" fill="none">
-							<path d="M3 4h10M3 8h10M3 12h10" stroke="currentColor" stroke-width="1.5"
-								stroke-linecap="round" />
+							<path d="M3 4h10M3 8h10M3 12h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
 						</svg>
 					</button>
 					<button type="button" aria-label="Fibo presets" :aria-expanded="openMenuKind === 'fibo'"
@@ -280,8 +340,7 @@ onBeforeUnmount(() => {
 				</div>
 
 				<div class="flex items-center rounded border border-slate-700/80 bg-neutral-900/80">
-					<button type="button" aria-label="Draw Buy position"
-						class="rounded-l px-2 py-1 font-medium transition"
+					<button type="button" aria-label="Draw Buy position" class="rounded-l px-2 py-1 font-medium transition"
 						:class="activeTool === 'position-buy' ? 'bg-emerald-500/20 text-emerald-300' : 'text-emerald-500/80 hover:bg-emerald-500/15 hover:text-emerald-300'"
 						@click="handleDraftClick('position-buy')">
 						Buy
@@ -305,8 +364,7 @@ onBeforeUnmount(() => {
 				</button>
 
 				<button type="button" title="Toggle Fractal(3) markers" aria-label="Toggle Fractal(3) markers"
-					:aria-pressed="fractalsVisible"
-					class="rounded px-2 py-1 text-[11px] font-semibold transition" :class="fractalsVisible
+					:aria-pressed="fractalsVisible" class="rounded px-2 py-1 text-[11px] font-semibold transition" :class="fractalsVisible
 						? 'bg-slate-500/20 text-slate-200 ring-1 ring-slate-500/50'
 						: 'text-slate-500 hover:bg-neutral-800 hover:text-slate-300'
 						" @click="emit('toggle-fractals')">
@@ -315,8 +373,8 @@ onBeforeUnmount(() => {
 
 				<button type="button" title="Place price alert" aria-label="Place price alert" :aria-pressed="alertPlacing"
 					class="flex items-center justify-center rounded border px-2 py-1 transition" :class="alertPlacing
-							? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
-							: 'border-slate-700/80 bg-neutral-900/80 text-slate-400 hover:border-slate-600 hover:bg-neutral-800 hover:text-slate-200'
+						? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
+						: 'border-slate-700/80 bg-neutral-900/80 text-slate-400 hover:border-slate-600 hover:bg-neutral-800 hover:text-slate-200'
 						" @click="emit('toggle-alert-placing')">
 					<Bell class="h-3.5 w-3.5" />
 				</button>
@@ -348,7 +406,7 @@ onBeforeUnmount(() => {
 					:disabled="capturingScreenshot"
 					class="flex items-center justify-center rounded border border-slate-700/80 bg-neutral-900/80 px-2 py-1 text-slate-400 transition hover:border-slate-600 hover:bg-neutral-800 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-50"
 					@click="emit('capture-screenshot')">
-					<Camera class="h-3.5 w-3.5" :class="capturingScreenshot ? 'animate-pulse text-sky-300' : ''" />	
+					<Camera class="h-3.5 w-3.5" :class="capturingScreenshot ? 'animate-pulse text-sky-300' : ''" />
 				</button>
 			</div>
 		</div>

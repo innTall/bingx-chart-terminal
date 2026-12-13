@@ -43,7 +43,11 @@ export function toDisplaySymbol(apiSymbol: string): string {
 }
 
 export function normalizeWatchlistSymbol(symbol: string): string | null {
-  const normalized = symbol.trim().toUpperCase();
+  const normalized = symbol.trim().toUpperCase().replaceAll('/', '-');
   const contractSymbol = normalized.includes('-') ? normalized : `${normalized}-USDT`;
   return /^[A-Z0-9]+-USDT$/.test(contractSymbol) ? contractSymbol : null;
+}
+
+export function normalizeTimeframe(timeframe: string): string {
+  return timeframe.trim().toLowerCase();
 }
