@@ -28,7 +28,9 @@ import {
 } from '../services/storage/alertsStorage';
 import {
 	loadFractalsVisible,
+	loadWatchlistSymbols,
 	saveFractalsVisible,
+	saveWatchlistSymbols,
 } from '../services/storage/terminalStorage';
 import { playAlertSound } from '../utils/alertSound';
 import {
@@ -47,8 +49,9 @@ import type { DrawingObject, DrawingPreset } from '../types/drawings';
 import type { Candle } from '../types/market';
 import { sendScreenshotToTelegram } from '../services/telegram/sendScreenshot';
 
+const initialWatchlistSymbols = loadWatchlistSymbols(WATCHLIST_SYMBOLS);
 const symbols = ref<MarketSymbolItem[]>(
-	WATCHLIST_SYMBOLS.map((sym) => ({
+	initialWatchlistSymbols.map((sym) => ({
 		symbol: sym,
 		label: toDisplaySymbol(sym),
 		price: null,
@@ -108,6 +111,26 @@ function applySymbolPrice(symbol: string, price: number) {
 	symbols.value = symbols.value.map((item) =>
 		item.symbol === upper ? { ...item, price } : item
 	);
+}
+
+function persistWatchlist(next: MarketSymbolItem[]) {
+	symbols.value = next;
+	saveWatchlistSymbols(next.map((item) => item.symbol));
+}
+
+function addWatchlistSymbol(symbol: string) {
+	const upper = symbol.trim().toUpperCase();
+	if (!upper || symbols.value.some((item) => item.symbol === upper)) return;
+	persistWatchlist([
+		...symbols.value,
+		{ symbol: upper, label: toDisplaySymbol(upper), price: null },
+	]);
+}
+
+function removeWatchlistSymbol(symbol: string) {
+	const upper = symbol.trim().toUpperCase();
+	if (upper === activeSymbol.value.trim().toUpperCase()) return;
+	persistWatchlist(symbols.value.filter((item) => item.symbol !== upper));
 }
 
 function loadDrawings(symbol: string) {
@@ -370,11 +393,14 @@ async function loadContracts() {
 	try {
 		const items = await fetchBingxContracts(symbols.value.map((s) => s.symbol));
 		if (items.length > 0) {
-			symbols.value = items;
+			const contractBySymbol = new Map(items.map((item) => [item.symbol, item]));
+			symbols.value = symbols.value.map((item) =>
+				contractBySymbol.get(item.symbol) ?? item
+			);
 		}
 	} catch (err) {
 		contractError.value =
-			err instanceof Error ? err.message : 'Не удалось загрузить список символов';
+			err instanceof Error ? err.message : 'Failed to load symbol list';
 	}
 }
 
@@ -410,7 +436,7 @@ async function loadCandles(symbol: string, interval: Timeframe) {
 		if (controller.signal.aborted || seq !== klinesRequestSeq) return;
 		candles.value = [];
 		candleError.value =
-			err instanceof Error ? err.message : 'Ошибка сети при загрузке свечей';
+			err instanceof Error ? err.message : 'Network error while loading candles';
 	} finally {
 		if (seq === klinesRequestSeq) {
 			loadingCandles.value = false;
@@ -543,7 +569,9 @@ onBeforeUnmount(() => {
 
 			<WatchlistPanel class="h-full min-h-0" :items="symbols" :active-symbol="activeSymbol"
 				:active-alert-symbols="activeAlertSymbols"
-				@select-symbol="activeSymbol = $event" />
+				@select-symbol="activeSymbol = $event"
+				@add-symbol="addWatchlistSymbol"
+				@remove-symbol="removeWatchlistSymbol" />
 		</main>
 
 		<BottomFooter />

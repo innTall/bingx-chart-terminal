@@ -1,5 +1,6 @@
 export type WatchlistMarkerColor = 'none' | 'green' | 'yellow' | 'red' | 'white';
 
+const WATCHLIST_SYMBOLS_KEY = 'rm_chart:watchlist_symbols:v1';
 const BAR_SPACING_KEY = 'rm_chart:bar_spacing:v1';
 const MARKERS_KEY = 'rm_chart:watchlist_markers:v1';
 const FRACTALS_VISIBLE_KEY = 'rm_chart:fractals_visible:v1';
@@ -46,6 +47,40 @@ export function saveFractalsVisible(visible: boolean): void {
 	} catch {
 		// Ignore storage errors in quota-limited or private browsing contexts.
 	}
+}
+
+export function normalizeWatchlistSymbol(input: string): string {
+  const compact = input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!compact) return '';
+  return compact.endsWith('USDT') ? compact : `${compact}-USDT`;
+}
+
+export function loadWatchlistSymbols(defaultSymbols: readonly string[]): string[] {
+  try {
+    const raw = window.localStorage.getItem(WATCHLIST_SYMBOLS_KEY);
+    if (!raw) return [...defaultSymbols];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [...defaultSymbols];
+
+    const normalized = parsed
+      .filter((value): value is string => typeof value === 'string')
+      .map(normalizeWatchlistSymbol)
+      .filter((symbol) => symbol.length > 0);
+    return normalized.length > 0 ? [...new Set(normalized)] : [...defaultSymbols];
+  } catch {
+    return [...defaultSymbols];
+  }
+}
+
+export function saveWatchlistSymbols(symbols: readonly string[]): void {
+  try {
+    window.localStorage.setItem(
+      WATCHLIST_SYMBOLS_KEY,
+      JSON.stringify([...new Set(symbols.map(normalizeWatchlistSymbol).filter(Boolean))])
+    );
+  } catch {
+    // Ignore storage errors in quota-limited or private browsing contexts.
+  }
 }
 
 export function loadWatchlistMarkers(): Record<string, WatchlistMarkerColor> {

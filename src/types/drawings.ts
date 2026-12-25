@@ -1,7 +1,7 @@
 import type { UTCTimestamp } from 'lightweight-charts';
 import type { Timeframe } from '../config/watchlist';
 
-export type DrawingKind = 'ray' | 'rectangle' | 'segment' | 'fibo' | 'buy_sell';
+export type DrawingKind = 'ray' | 'rectangle' | 'segment' | 'trend' | 'fibo' | 'buy_sell';
 export type FiboDirection = 'up' | 'down';
 export type BuySellSide = 'buy' | 'sell';
 

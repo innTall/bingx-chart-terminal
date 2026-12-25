@@ -22,6 +22,8 @@ export type DragMode =
 	  }
 	| { type: 'resize-rect-end'; id: string }
 	| { type: 'resize-segment-end'; id: string }
+	| { type: 'resize-trend-start'; id: string }
+	| { type: 'resize-trend-end'; id: string }
 	| {
 			type: 'move-buy-sell';
 			id: string;
@@ -89,6 +91,24 @@ export function updateDrawingForDrag(
 						: Math.min(Number(point.time), maxEndTime)) as UTCTimestamp,
 					price: drawing.start.price,
 				},
+			};
+		case 'resize-trend-start':
+			if (drawing.kind !== 'trend') return null;
+			return {
+				...drawing,
+				start: point,
+				direction: Number(point.time) < Number(drawing.end?.time ?? point.time)
+					? (point.price < (drawing.end?.price ?? point.price) ? 'up' : 'down')
+					: (point.price < (drawing.end?.price ?? point.price) ? 'down' : 'up'),
+			};
+		case 'resize-trend-end':
+			if (drawing.kind !== 'trend') return null;
+			return {
+				...drawing,
+				end: point,
+				direction: Number(drawing.start.time) < Number(point.time)
+					? (drawing.start.price < point.price ? 'up' : 'down')
+					: (drawing.start.price < point.price ? 'down' : 'up'),
 			};
 		case 'move-buy-sell': {
 			if (

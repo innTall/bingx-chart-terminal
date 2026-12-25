@@ -38,7 +38,7 @@ async function loadImageFromSvgElement(
 		return await new Promise<HTMLImageElement>((resolve, reject) => {
 			const img = new Image();
 			img.onload = () => resolve(img);
-			img.onerror = () => reject(new Error('Не удалось отрисовать SVG-слой на снимке'));
+			img.onerror = () => reject(new Error('Failed to render SVG overlay in screenshot'));
 			img.src = url;
 		});
 	} finally {
@@ -88,7 +88,7 @@ export async function captureChartAreaBlob({
 	alertBadges = [],
 }: CaptureChartOptions): Promise<Blob> {
 	if (!stageEl) {
-		throw new Error('Область графика не найдена');
+		throw new Error('Chart area was not found');
 	}
 
 	const rect = stageEl.getBoundingClientRect();
@@ -102,7 +102,7 @@ export async function captureChartAreaBlob({
 
 	const ctx = canvas.getContext('2d');
 	if (!ctx) {
-		throw new Error('Не удалось создать контекст холста для скриншота');
+		throw new Error('Failed to create screenshot canvas context');
 	}
 
 	// Базовый фон графика
@@ -146,7 +146,7 @@ export async function captureChartAreaBlob({
 	return new Promise<Blob>((resolve, reject) => {
 		canvas.toBlob((blob) => {
 			if (!blob) {
-				reject(new Error('Не удалось сформировать PNG-изображение'));
+				reject(new Error('Failed to create PNG image'));
 				return;
 			}
 			resolve(blob);

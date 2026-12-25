@@ -29,7 +29,7 @@ function onLabelInput(event: Event) {
 
 <template>
 	<div
-		class="pointer-events-auto absolute right-3 top-2.5 z-20 flex flex-wrap items-center gap-2 rounded border border-slate-700 bg-[#161616]/95 px-2.5 py-1.5 text-xs text-slate-200 shadow"
+		class="pointer-events-auto absolute left-2.5 top-10 z-20 flex flex-wrap items-center gap-2 rounded border border-slate-700 bg-[#161616]/95 px-2.5 py-1.5 text-xs text-slate-200 shadow"
 		@pointerdown.stop>
 		<div class="flex items-center gap-1">
 			<button v-for="hex in DRAWING_COLOR_PRESETS" :key="hex" type="button"

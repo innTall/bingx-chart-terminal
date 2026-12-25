@@ -28,6 +28,7 @@ function hasLabel(item: unknown): item is DrawingObject {
 		item.kind !== 'ray' &&
 		item.kind !== 'rectangle' &&
 		item.kind !== 'segment' &&
+		item.kind !== 'trend' &&
 		item.kind !== 'fibo' &&
 		item.kind !== 'buy_sell'
 	) {
@@ -37,12 +38,20 @@ function hasLabel(item: unknown): item is DrawingObject {
 	const style = item.style;
 	const sourceTimeframe = item.sourceTimeframe;
 	const validDirection =
-		item.kind !== 'fibo' || item.direction === 'up' || item.direction === 'down';
+		(item.kind !== 'fibo' && item.kind !== 'trend') ||
+		item.direction === 'up' || item.direction === 'down';
 	const validFiboAnchors =
 		item.kind !== 'fibo' ||
 		(item.end !== undefined &&
 			typeof sourceTimeframe === 'string' &&
 			TIMEFRAMES.includes(sourceTimeframe as (typeof TIMEFRAMES)[number]));
+	const validTrendAnchors =
+		item.kind !== 'trend' ||
+		(item.end !== undefined &&
+			isPriceTimePoint(item.end) &&
+			typeof sourceTimeframe === 'string' &&
+			TIMEFRAMES.includes(sourceTimeframe as (typeof TIMEFRAMES)[number]) &&
+			(item.direction === 'up' || item.direction === 'down'));
 	const validBuySell =
 		item.kind !== 'buy_sell' ||
 		(item.side === 'buy' ||
@@ -70,6 +79,7 @@ function hasLabel(item: unknown): item is DrawingObject {
 		(item.end === undefined || isPriceTimePoint(item.end)) &&
 		validDirection &&
 		validFiboAnchors &&
+		validTrendAnchors &&
 		validBuySell &&
 		(sourceTimeframe === undefined ||
 			(typeof sourceTimeframe === 'string' &&

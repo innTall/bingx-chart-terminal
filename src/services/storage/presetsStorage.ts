@@ -1,7 +1,7 @@
 import type { DrawingKind, DrawingPreset } from '../../types/drawings';
 
 const PRESETS_STORAGE_KEY = 'rm_chart:drawing_presets:v2';
-const VALID_KINDS: ReadonlySet<string> = new Set(['segment', 'ray', 'rectangle', 'fibo']);
+const VALID_KINDS: ReadonlySet<string> = new Set(['segment', 'trend', 'ray', 'rectangle', 'fibo']);
 
 function isDrawingPresetKind(kind: unknown): kind is DrawingPreset['kind'] {
   return typeof kind === 'string' && VALID_KINDS.has(kind);
@@ -14,6 +14,7 @@ export function formatDefaultPresetName(
 ): string {
   const kindMap: Record<Exclude<DrawingKind, 'fibo' | 'buy_sell'>, string> = {
     segment: 'Seg',
+    trend: 'Trend',
     ray: 'Ray',
     rectangle: 'Rect',
   };

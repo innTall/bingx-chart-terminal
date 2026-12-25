@@ -41,7 +41,7 @@ export async function sendScreenshotToTelegram(
 	if (!botToken || !chatId) {
 		return {
 			ok: false,
-			error: 'Не заданы VITE_TELEGRAM_BOT_TOKEN или VITE_TELEGRAM_CHAT_ID в .env',
+			error: 'VITE_TELEGRAM_BOT_TOKEN or VITE_TELEGRAM_CHAT_ID is not set in .env',
 		};
 	}
 
@@ -68,7 +68,7 @@ export async function sendScreenshotToTelegram(
 		if (!response.ok || !payload?.ok) {
 			return {
 				ok: false,
-				error: payload?.description || `Ошибка Telegram API (${response.status})`,
+				error: payload?.description || `Telegram API error (${response.status})`,
 			};
 		}
 
@@ -76,7 +76,7 @@ export async function sendScreenshotToTelegram(
 	} catch (err) {
 		return {
 			ok: false,
-			error: err instanceof Error ? err.message : 'Сетевая ошибка при отправке в Telegram',
+			error: err instanceof Error ? err.message : 'Network error while sending to Telegram',
 		};
 	}
 }

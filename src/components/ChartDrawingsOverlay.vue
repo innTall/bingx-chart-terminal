@@ -8,6 +8,7 @@ import RayDrawing from './drawings/RayDrawing.vue';
 import RectangleDrawing from './drawings/RectangleDrawing.vue';
 import FiboDrawing from './drawings/FiboDrawing.vue';
 import BuySellDrawing from './drawings/BuySellDrawing.vue';
+import TrendDrawing from './drawings/TrendDrawing.vue';
 import DrawingStyleToolbar from './drawings/DrawingStyleToolbar.vue';
 import {
 	DEFAULT_DRAWING_STYLE,
@@ -37,6 +38,7 @@ import {
 } from '../utils/drawingGeometry';
 import { updateDrawingForDrag, type DragMode } from '../utils/drawingDrag';
 import { formatCompactPrice } from '../utils/priceFormatting';
+import { calculateFractals, type Fractal } from '../utils/fractals';
 
 const props = defineProps<{
 	chart: IChartApi | null;
@@ -62,6 +64,7 @@ const renderTick = ref<number>(0);
 const magnetTarget = ref<MagnetSnapTarget | null>(null);
 const focusedId = ref<string | null>(null);
 const buySellResizeGuideY = ref<number | null>(null);
+const pendingTrendStart = ref<Fractal | null>(null);
 const pendingFiboStart = ref<{
 	point: PriceTimePoint;
 	direction: FiboDirection;
@@ -90,7 +93,7 @@ const selectedDrawing = computed(
 );
 
 function canEditDrawing(drawing: DrawingObject): boolean {
-	if (drawing.kind === 'buy_sell') {
+	if (drawing.kind === 'buy_sell' || drawing.kind === 'trend') {
 		return drawing.sourceTimeframe === props.timeframe;
 	}
 	if (!drawing.sourceTimeframe) return true;
@@ -333,6 +336,27 @@ function pickPoint(event: PointerEvent, useMagnet: boolean): PriceTimePoint | nu
 	return pickRawPoint(event);
 }
 
+function pickFractal(event: PointerEvent, requiredType?: 'high' | 'low'): Fractal | null {
+	const coords = getLocalCoords(event);
+	if (!coords) return null;
+	let best: Fractal | null = null;
+	let bestDistance = 24;
+	for (const fractal of calculateFractals(props.candles)) {
+		if (requiredType && fractal.type !== requiredType) continue;
+		const x = timeToCoordinate(props.chart, fractal.time);
+		const y = priceToY(fractal.price);
+		if (x === null || y === null) continue;
+		const dx = Math.abs(coords.x - x);
+		const dy = Math.abs(coords.y - y);
+		const distance = Math.sqrt(dx * dx + dy * dy);
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			best = fractal;
+		}
+	}
+	return best;
+}
+
 function buildInitialStyle(kind: DrawingKind): DrawingObject['style'] {
 	if (props.activePreset && props.activePreset.kind === kind) {
 		return {
@@ -389,6 +413,48 @@ function handleOverlayPointerDown(event: PointerEvent) {
 			...props.drawings.filter((drawing) => drawing.kind !== 'buy_sell'),
 			position,
 		]);
+		emit('clear-tool');
+		return;
+	}
+
+	if (props.activeTool === 'trend') {
+		if (!pendingTrendStart.value) {
+			const fractal = pickFractal(event);
+			if (!fractal) return;
+			pendingTrendStart.value = fractal;
+			return;
+		}
+
+		const first = pendingTrendStart.value;
+		const requiredType = first.type === 'high' ? 'low' : 'high';
+		const second = pickFractal(event, requiredType);
+		pendingTrendStart.value = null;
+		if (!second) return;
+		if (props.drawings.length >= 20) return;
+
+		const start = { time: first.time as UTCTimestamp, price: first.price };
+		const end = { time: second.time as UTCTimestamp, price: second.price };
+		const leftIsLow = Number(start.time) < Number(end.time)
+			? first.type === 'low'
+			: second.type === 'low';
+		const id = `trend_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+		const nextItem: DrawingObject = {
+			id,
+			symbol: props.symbol,
+			kind: 'trend',
+			direction: leftIsLow ? 'up' : 'down',
+			start,
+			end,
+			sourceTimeframe: props.timeframe,
+			style: {
+				...DEFAULT_DRAWING_STYLE,
+				color: leftIsLow ? '#22c55e' : '#f43f5e',
+				label: 'Trend',
+			},
+		};
+		selectedId.value = id;
+		clearMagnetTarget();
+		commitDrawings([...props.drawings, nextItem]);
 		emit('clear-tool');
 		return;
 	}
@@ -596,6 +662,21 @@ function handleRectRightEdgePointerDown(event: PointerEvent, item: DrawingObject
 	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
 }
 
+function handleTrendEndpointPointerDown(
+	event: PointerEvent,
+	item: DrawingObject,
+	endpoint: 'start' | 'end'
+) {
+	if (event.button !== 0 || props.activeTool !== 'none') return;
+	event.stopPropagation();
+	if (!canEditDrawing(item) || item.kind !== 'trend') return;
+	selectedId.value = item.id;
+	dragState = endpoint === 'start'
+		? { type: 'resize-trend-start', id: item.id }
+		: { type: 'resize-trend-end', id: item.id };
+	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
+}
+
 function handleSegmentRightPointerDown(event: PointerEvent, item: DrawingObject) {
 	if (event.button !== 0) return;
 	if (props.activeTool !== 'none') return;
@@ -657,6 +738,20 @@ function handlePointerMove(event: PointerEvent) {
 		const point = pickPoint(event, false);
 		if (!point) return;
 		applyDragUpdate(point);
+		return;
+	}
+
+	if (dragState.type === 'resize-trend-start' || dragState.type === 'resize-trend-end') {
+		const dragId = 'id' in dragState ? dragState.id : '';
+		const item = props.drawings.find((drawing) => drawing.id === dragId);
+		if (!item?.end) return;
+		const other = dragState.type === 'resize-trend-start' ? item.end : item.start;
+		const otherFractal = calculateFractals(props.candles).find((fractal) =>
+			fractal.time === Number(other.time) && fractal.price === other.price
+		);
+		const requiredType = otherFractal?.type === 'high' ? 'low' : 'high';
+		const fractal = pickFractal(event, requiredType);
+		if (fractal) applyDragUpdate({ time: fractal.time as UTCTimestamp, price: fractal.price });
 		return;
 	}
 
@@ -822,7 +917,7 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 	const paneWidth = props.chart?.timeScale().width() ?? fullWidth;
 	const currentSeconds = TIMEFRAME_SECONDS[props.timeframe];
 	const visibleDrawings = props.drawings.filter((drawing) => {
-		if (drawing.kind === 'fibo' || drawing.kind === 'buy_sell') {
+		if (drawing.kind === 'fibo' || drawing.kind === 'buy_sell' || drawing.kind === 'trend') {
 			return drawing.sourceTimeframe === props.timeframe;
 		}
 		if (!drawing.sourceTimeframe) return true;
@@ -849,6 +944,7 @@ watch(
 		focusedId.value = null;
 		buySellResizeGuideY.value = null;
 		pendingFiboStart.value = null;
+		pendingTrendStart.value = null;
 		dragState = { type: 'none' };
 		clearMagnetTarget();
 		bumpRender();
@@ -858,6 +954,7 @@ watch(
 watch(
 	() => props.activeTool,
 	(tool) => {
+		if (tool !== 'trend') pendingTrendStart.value = null;
 		if (
 			pendingFiboStart.value &&
 			tool !== `fibo-${pendingFiboStart.value.direction}`
@@ -884,7 +981,17 @@ watch(
 	}
 );
 
+function handleDocumentKeyDown(event: KeyboardEvent) {
+	if (event.key === 'Escape') {
+		selectedId.value = null;
+		focusedId.value = null;
+		dragState = { type: 'none' };
+		pendingTrendStart.value = null;
+	}
+}
+
 onMounted(() => {
+	document.addEventListener('keydown', handleDocumentKeyDown);
 	const onRangeOrSize = () => bumpRender();
 	props.chart?.timeScale().subscribeVisibleLogicalRangeChange(onRangeOrSize);
 	window.addEventListener('resize', onRangeOrSize);
@@ -897,6 +1004,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+	document.removeEventListener('keydown', handleDocumentKeyDown);
 	if (rafId !== null) {
 		window.cancelAnimationFrame(rafId);
 		rafId = null;
@@ -917,6 +1025,12 @@ onBeforeUnmount(() => {
 			<g v-for="shape in computedShapes" :key="shape.item.id" class="pointer-events-auto cursor-move">
 				<RayDrawing v-if="shape.kind === 'ray'" :item="shape.item" :x1="shape.x1" :y1="shape.y1" :x2="shape.x2"
 					:y2="shape.y2" @shape-pointer-down="handleShapePointerDown" :focused="focusedId === shape.item.id"/>
+
+				<TrendDrawing v-else-if="shape.kind === 'trend'" :item="shape.item"
+					:x1="shape.x1" :y1="shape.y1" :x2="shape.x2" :y2="shape.y2"
+					:selected="selectedId === shape.item.id" :focused="focusedId === shape.item.id"
+					@shape-pointer-down="handleShapePointerDown"
+					@endpoint-pointer-down="handleTrendEndpointPointerDown" />
 
 				<SegmentDrawing v-else-if="shape.kind === 'segment'" :item="shape.item" :x1="shape.x1" :y1="shape.y1"
 					:x2="shape.x2" :end-x="shape.endX" :selected="selectedId === shape.item.id"

@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import type { MarketSymbolItem } from '../services/bingx/tickers';
 import {
 	loadWatchlistMarkers,
+	normalizeWatchlistSymbol,
 	saveWatchlistMarkers,
 	type WatchlistMarkerColor,
 } from '../services/storage/terminalStorage';
@@ -36,8 +37,11 @@ const props = defineProps<{
 
 const emit = defineEmits<{
 	(e: 'select-symbol', symbol: string): void;
+	(e: 'add-symbol', symbol: string): void;
+	(e: 'remove-symbol', symbol: string): void;
 }>();
 
+const symbolInput = ref('');
 const sortMode = ref<SymbolSortMode>('default');
 const markers = ref<Record<string, WatchlistMarkerColor>>(loadWatchlistMarkers());
 const buttonRefs = ref<Record<string, HTMLButtonElement | null>>({});
@@ -83,6 +87,32 @@ function cycleMarker(event: MouseEvent, symbol: string) {
 	};
 	markers.value = nextMarkers;
 	saveWatchlistMarkers(nextMarkers);
+}
+
+const autocompleteHint = computed(() => {
+	const prefix = symbolInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+	if (prefix.length < 1 || prefix.length > 2) return '';
+	const match = props.items.find((item) =>
+		item.label.toUpperCase().startsWith(prefix)
+	);
+	return match?.label ?? '';
+});
+
+function addSymbol() {
+	const normalized = normalizeWatchlistSymbol(symbolInput.value);
+	if (!normalized) return;
+	if (props.items.some((item) => item.symbol === normalized)) {
+		symbolInput.value = '';
+		return;
+	}
+	emit('add-symbol', normalized);
+	symbolInput.value = '';
+}
+
+function removeSymbol(symbol: string) {
+	if (symbol.toUpperCase() === props.activeSymbol.toUpperCase()) return;
+	if (!window.confirm(`Remove ${symbol}?`)) return;
+	emit('remove-symbol', symbol);
 }
 
 function setButtonRef(symbol: string, el: unknown) {
@@ -132,43 +162,59 @@ watch(
 		class="flex min-h-0 flex-col rounded border border-slate-800 bg-[#161616] p-2 outline-none focus:ring-1 focus:ring-sky-500/50"
 		@keydown="handleKeydown">
 		
-		<div class="mb-1.5 flex items-center justify-between border-b border-slate-800 pb-1.5 text-[11px]">
-			<button type="button" class="rounded px-2 py-0.5 font-medium transition" :class="sortMode === 'symbol-desc'
-					? 'bg-sky-600/25 text-sky-300'
-					: 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
-				" @click="cycleSymbolSort">
-				A-Z
-				<span v-if="sortMode === 'symbol-desc'">↓</span>
-				<span v-else>↑</span>
-			</button>
+		<div class="mb-1.5 border-b border-slate-800 pb-1.5 text-[11px]">
+			<div class="mb-1 flex items-center gap-1">
+				<button type="button" class="rounded px-2 py-0.5 font-medium transition" :class="sortMode === 'symbol-desc'
+						? 'bg-sky-600/25 text-sky-300'
+						: 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+					" @click="cycleSymbolSort">
+					A-Z
+					<span v-if="sortMode === 'symbol-desc'">↓</span>
+					<span v-else>↑</span>
+				</button>
 
-			<span title="Symbols"
-				class="flex h-5 min-w-5 items-center justify-center rounded-full border border-slate-700 bg-slate-800/90 px-1.5 font-mono text-[10px] font-semibold text-slate-200">
-				{{ items.length }}
-			</span>
+				<span title="Symbols"
+					class="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full border border-slate-700 bg-slate-800/90 px-1.5 font-mono text-[10px] font-semibold text-slate-200">
+					{{ items.length }}
+				</span>
+			</div>
+			<form class="flex items-center gap-1" @submit.prevent="addSymbol">
+				<input v-model="symbolInput" type="text" maxlength="20" aria-label="Add symbol"
+					placeholder="Symbol"
+					class="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none" />
+				<button type="submit" title="Add symbol"
+					class="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-slate-300 hover:bg-slate-700 hover:text-white">+</button>
+			</form>
+			<div v-if="autocompleteHint" class="mt-1 truncate px-1 text-slate-500">
+				Suggestion: {{ autocompleteHint }}
+			</div>
 		</div>
 
 		<div class="watchlist-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
-			<button v-for="item in orderedItems" :key="item.symbol" :ref="(el) => setButtonRef(item.symbol, el)" type="button"
-				class="group/row mb-0.5 flex h-6 w-full items-center justify-between rounded px-2 text-left text-xs transition"
+			<div v-for="item in orderedItems" :key="item.symbol" :ref="(el) => setButtonRef(item.symbol, el)"
+				class="group/row mb-0.5 flex h-6 w-full items-center rounded px-1 text-left text-xs transition"
 				:class="activeSymbol === item.symbol
 						? 'bg-sky-600/25 font-semibold text-sky-300 ring-1 ring-sky-500/60'
-						: 'text-slate-300 hover:bg-slate-800/70'
-					" @click="emit('select-symbol', item.symbol)">
-				<span class="flex min-w-0 items-center gap-1.5">
-					<span role="button" tabindex="-1" title="Цветной значок"
-						class="inline-block h-2 w-2 shrink-0 rounded-full border transition"
-						:class="MARKER_DOT_CLASS[getMarker(item.symbol)]" @click="cycleMarker($event, item.symbol)" />
-					<span
-						class="truncate"
-						:class="activeAlertSymbolSet.has(item.symbol.trim().toUpperCase()) ? 'text-amber-300' : ''"
-					>{{ item.label }}</span>
-				</span>
-
-				<span class="ml-1 shrink-0 font-mono text-[11px] text-slate-400">
-					{{ item.price !== null ? item.price : '—' }}
-				</span>
-			</button>
+						: 'text-slate-300 hover:bg-slate-800/70'">
+				<button type="button" class="flex min-w-0 flex-1 items-center justify-between gap-1 text-left"
+					@click="emit('select-symbol', item.symbol)">
+					<span class="flex min-w-0 items-center gap-1.5">
+						<span role="button" tabindex="-1" title="Colored marker"
+							class="inline-block h-2 w-2 shrink-0 rounded-full border transition"
+							:class="MARKER_DOT_CLASS[getMarker(item.symbol)]" @click="cycleMarker($event, item.symbol)" />
+						<span class="truncate"
+							:class="activeAlertSymbolSet.has(item.symbol.trim().toUpperCase()) ? 'text-amber-300' : ''">
+							{{ item.label }}
+						</span>
+					</span>
+					<span class="ml-1 shrink-0 font-mono text-[11px] text-slate-400">
+						{{ item.price !== null ? item.price : '—' }}
+					</span>
+				</button>
+				<button type="button" title="Remove symbol" :disabled="activeSymbol === item.symbol"
+					class="ml-1 shrink-0 rounded px-1 text-slate-500 transition hover:bg-rose-950/60 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-25"
+					@click.stop="removeSymbol(item.symbol)">×</button>
+			</div>
 		</div>
 	</aside>
 </template>

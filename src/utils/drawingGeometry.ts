@@ -21,6 +21,14 @@ export type ProjectedDrawing =
 	  }
 	| {
 			item: DrawingObject;
+			kind: 'trend';
+			x1: number;
+			y1: number;
+			x2: number;
+			y2: number;
+		}
+	| {
+			item: DrawingObject;
 			kind: 'segment';
 			x1: number;
 			y1: number;
@@ -163,6 +171,16 @@ export function projectDrawings(
 			continue;
 		}
 
+		if (item.kind === 'trend') {
+			if (!item.end || x1 === null) continue;
+			const x2 = timeToX(item.end.time);
+			const y2 = priceToY(item.end.price);
+			if (x2 === null || y2 === null) continue;
+			if (Math.max(x1, x2) < leftEdge || Math.min(x1, x2) > rightEdge) continue;
+			result.push({ item, kind: 'trend', x1, y1, x2, y2 });
+			continue;
+		}
+
 		if (item.kind === 'segment') {
 			const startX = segmentStartX
 				? segmentStartX(item, startTime)
@@ -217,6 +235,22 @@ export function findFocusedDrawingId(
 	let bestLineDist = Number.POSITIVE_INFINITY;
 
 	for (const shape of shapes) {
+		if (shape.kind === 'trend') {
+			const dx = shape.x2 - shape.x1;
+			const dy = shape.y2 - shape.y1;
+			const lengthSq = dx * dx + dy * dy;
+			const t = lengthSq > 0
+				? Math.max(0, Math.min(1, ((x - shape.x1) * dx + (y - shape.y1) * dy) / lengthSq))
+				: 0;
+			const px = shape.x1 + t * dx;
+			const py = shape.y1 + t * dy;
+			const distance = Math.hypot(x - px, y - py);
+			if (distance <= lineToleranceY && distance < bestLineDist) {
+				bestLineDist = distance;
+				bestLineId = shape.item.id;
+			}
+			continue;
+		}
 		if (
 			shape.kind !== 'segment' &&
 			shape.kind !== 'ray' &&
@@ -227,7 +261,11 @@ export function findFocusedDrawingId(
 		}
 		const x1 = shape.kind === 'fibo' || shape.kind === 'buy_sell' ? shape.left : shape.x1;
 		const x2 = shape.kind === 'fibo' ? shape.rayEnd : shape.kind === 'buy_sell' ? shape.right : shape.x2;
-		const lineY = shape.kind === 'fibo' ? shape.yMid : shape.kind === 'buy_sell' ? shape.yEntry : shape.y1;
+		const lineY = shape.kind === 'fibo'
+			? shape.yMid
+			: shape.kind === 'buy_sell'
+				? shape.yEntry
+					: shape.y1;
 		const minX = Math.min(x1, x2) - edgeToleranceX;
 		const maxX = Math.max(x1, x2) + edgeToleranceX;
 		const dy = Math.abs(y - lineY);
