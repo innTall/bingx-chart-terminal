@@ -12,9 +12,7 @@ export interface FetchKlinesParams {
 
 // BingX v3 klines ожидает интервалы в нижнем регистре (например, '1d' вместо '1D')
 function toBingxInterval(interval: Timeframe): string {
-  const normalized = interval.trim();
-  if (normalized === '1M') return '1M';
-  return normalized.toLowerCase();
+  return interval.trim().toLowerCase();
 }
 
 function toUnixSeconds(rawTime: unknown): UTCTimestamp | null {

@@ -56,7 +56,7 @@ const symbols = ref<MarketSymbolItem[]>(
 );
 
 const activeSymbol = ref<string>(WATCHLIST_SYMBOLS[0] ?? 'BTC-USDT');
-const activeTimeframe = ref<Timeframe>('15m');
+const activeTimeframe = ref<Timeframe>('4h');
 const activeSource = ref<DataSourceType>('bingx');
 const activeTool = ref<DrawingToolType>('none');
 const magnetEnabled = ref<boolean>(true);
@@ -485,6 +485,7 @@ onMounted(() => {
 
 watch(activeSymbol, (nextSymbol) => {
 	activeTool.value = 'none';
+	activePreset.value = null;
 	alertPlacing.value = false;
 	drawings.value = [];
 	loadDrawings(nextSymbol);

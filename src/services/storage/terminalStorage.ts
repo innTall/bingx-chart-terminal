@@ -1,4 +1,4 @@
-export type WatchlistMarkerColor = 'none' | 'emerald' | 'amber' | 'rose' | 'sky';
+export type WatchlistMarkerColor = 'none' | 'green' | 'yellow' | 'red' | 'white';
 
 const BAR_SPACING_KEY = 'rm_chart:bar_spacing:v1';
 const MARKERS_KEY = 'rm_chart:watchlist_markers:v1';
@@ -6,10 +6,10 @@ const FRACTALS_VISIBLE_KEY = 'rm_chart:fractals_visible:v1';
 
 const VALID_MARKERS: ReadonlySet<string> = new Set([
   'none',
-  'emerald',
-  'amber',
-  'rose',
-  'sky',
+  'green',
+  'yellow',
+  'red',
+  'white',
 ]);
 
 export function loadSavedBarSpacing(): number | null {

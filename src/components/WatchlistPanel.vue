@@ -7,25 +7,25 @@ import {
 	type WatchlistMarkerColor,
 } from '../services/storage/terminalStorage';
 
-export type MarkerColor = 'none' | 'emerald' | 'amber' | 'rose' | 'sky';
+export type MarkerColor = 'none' | 'green' | 'yellow' | 'red' | 'white';
 export type SymbolSortMode = 'default' | 'symbol-asc' | 'symbol-desc';
 
 const PINNED_ORDER = ['BTC', 'ETH', 'SOL'] as const;
 
 const MARKER_CYCLE: readonly MarkerColor[] = [
 	'none',
-	'emerald',
-	'amber',
-	'rose',
-	'sky',
+	'green',
+	'yellow',
+	'red',
+	'white',
 ];
 
 const MARKER_DOT_CLASS: Record<MarkerColor, string> = {
 	none: 'border-slate-700 bg-transparent opacity-0 group-hover/row:opacity-60',
-	emerald: 'border-emerald-400 bg-emerald-400',
-	amber: 'border-amber-400 bg-amber-400',
-	rose: 'border-rose-400 bg-rose-400',
-	sky: 'border-sky-400 bg-sky-400',
+	green: 'border-green-400 bg-green-400',
+	yellow: 'border-yellow-400 bg-yellow-400',
+	red: 'border-red-400 bg-red-400',
+	white: 'border-white bg-white',
 };
 
 const props = defineProps<{
