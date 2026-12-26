@@ -1,4 +1,4 @@
-import { BINGX_CONFIG } from '../../config/watchlist';
+import { BINGX_CONFIG, normalizeBingxPerpetualSymbol } from '../../config/watchlist';
 
 export interface BingxEnvelope<T> {
   code?: number | string;
@@ -24,7 +24,13 @@ export function buildBingxUrl(
 
   if (params) {
     for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== '') {
+      if (key === 'symbol') {
+        const symbol = normalizeBingxPerpetualSymbol(value);
+        if (!symbol) {
+          throw new Error(`Invalid BingX perpetual symbol "${String(value)}".`);
+        }
+        url.searchParams.set(key, symbol);
+      } else if (value !== undefined && value !== '') {
         url.searchParams.set(key, String(value));
       }
     }

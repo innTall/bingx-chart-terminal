@@ -1,4 +1,8 @@
-import { toDisplaySymbol, WATCHLIST_SYMBOLS } from '../../config/watchlist';
+import {
+  normalizeBingxPerpetualSymbol,
+  toDisplaySymbol,
+  WATCHLIST_SYMBOLS,
+} from '../../config/watchlist';
 import { bingxGet } from './http';
 
 export interface MarketSymbolItem {
@@ -20,11 +24,17 @@ export async function fetchBingxContracts(
   symbols: readonly string[] = WATCHLIST_SYMBOLS,
   signal?: AbortSignal
 ): Promise<MarketSymbolItem[]> {
-  const filterSet = new Set(symbols.map((s) => s.trim().toUpperCase()));
+  const normalizedSymbols = [...new Set(
+    symbols
+      .map(normalizeBingxPerpetualSymbol)
+      .filter((symbol): symbol is string => symbol !== null)
+  )];
+  if (normalizedSymbols.length === 0) return [];
+  const filterSet = new Set(normalizedSymbols);
 
   const rawData = await bingxGet<unknown>(
     '/openApi/swap/v2/quote/contracts',
-    symbols.length === 1 ? { symbol: symbols[0].trim().toUpperCase() } : undefined,
+    normalizedSymbols.length === 1 ? { symbol: normalizedSymbols[0] } : undefined,
     signal
   );
 
@@ -42,7 +52,7 @@ export async function fetchBingxContracts(
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue;
     const row = entry as Record<string, unknown>;
-    const rawSymbol = typeof row.symbol === 'string' ? row.symbol.trim().toUpperCase() : '';
+    const rawSymbol = normalizeBingxPerpetualSymbol(row.symbol);
 
     if (!rawSymbol) continue;
     if (filterSet.size > 0 && !filterSet.has(rawSymbol)) continue;
@@ -58,15 +68,12 @@ export async function fetchBingxContracts(
     });
   }
 
-  if (items.length === 0 && symbols.length > 0) {
-    return symbols.map((sym) => {
-      const normalized = sym.trim().toUpperCase();
-      return {
-        symbol: normalized,
-        label: toDisplaySymbol(normalized),
-        price: null,
-      };
-    });
+  if (items.length === 0) {
+    return normalizedSymbols.map((normalized) => ({
+      symbol: normalized,
+      label: toDisplaySymbol(normalized),
+      price: null,
+    }));
   }
 
   return items;
@@ -77,7 +84,11 @@ export async function fetchBingxPrices(
   symbols: readonly string[] = WATCHLIST_SYMBOLS,
   signal?: AbortSignal
 ): Promise<Record<string, number>> {
-  const targetSet = new Set(symbols.map((s) => s.trim().toUpperCase()));
+  const targetSet = new Set(
+    symbols
+      .map(normalizeBingxPerpetualSymbol)
+      .filter((symbol): symbol is string => symbol !== null)
+  );
   const prices: Record<string, number> = {};
 
   if (targetSet.size === 0) return prices;
@@ -97,7 +108,7 @@ export async function fetchBingxPrices(
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue;
     const row = entry as Record<string, unknown>;
-    const rawSymbol = typeof row.symbol === 'string' ? row.symbol.trim().toUpperCase() : '';
+    const rawSymbol = normalizeBingxPerpetualSymbol(row.symbol);
 
     if (!rawSymbol || !targetSet.has(rawSymbol)) continue;
 

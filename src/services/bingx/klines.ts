@@ -1,5 +1,9 @@
 import type { UTCTimestamp } from 'lightweight-charts';
-import { BINGX_CONFIG, type Timeframe } from '../../config/watchlist';
+import {
+  BINGX_CONFIG,
+  normalizeBingxPerpetualSymbol,
+  type Timeframe,
+} from '../../config/watchlist';
 import type { Candle } from '../../types/market';
 import { bingxGet } from './http';
 
@@ -59,12 +63,16 @@ export async function fetchBingxKlines({
   limit = BINGX_CONFIG.klinesLimit,
   signal,
 }: FetchKlinesParams): Promise<Candle[]> {
+  const normalizedSymbol = normalizeBingxPerpetualSymbol(symbol);
+  if (!normalizedSymbol) {
+    throw new Error(`Invalid BingX perpetual symbol "${symbol}".`);
+  }
   const safeLimit = Math.min(Math.max(1, limit), 500);
 
   const rawData = await bingxGet<unknown>(
     '/openApi/swap/v3/quote/klines',
     {
-      symbol: symbol.trim().toUpperCase(),
+      symbol: normalizedSymbol,
       interval: toBingxInterval(interval),
       limit: safeLimit,
     },

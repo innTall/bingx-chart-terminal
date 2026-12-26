@@ -1,5 +1,8 @@
 import type { DrawingObject } from '../../types/drawings';
-import { TIMEFRAMES } from '../../config/watchlist';
+import {
+	normalizeBingxPerpetualSymbol,
+	TIMEFRAMES,
+} from '../../config/watchlist';
 
 const LS_PREFIX = 'rm_chart:drawings:v1:';
 const MAX_OBJECTS_PER_SYMBOL = 20;
@@ -73,8 +76,7 @@ function hasLabel(item: unknown): item is DrawingObject {
 	return (
 		typeof item.id === 'string' &&
 		item.id.length > 0 &&
-		typeof item.symbol === 'string' &&
-		item.symbol.length > 0 &&
+		normalizeBingxPerpetualSymbol(item.symbol) !== null &&
 		isPriceTimePoint(item.start) &&
 		(item.end === undefined || isPriceTimePoint(item.end)) &&
 		validDirection &&
@@ -99,16 +101,68 @@ function filterLabeledDrawings(items: unknown): DrawingObject[] {
 	return items.filter(hasLabel);
 }
 
-function getStorageKey(symbol: string): string {
-	return `${LS_PREFIX}${symbol.trim().toUpperCase()}`;
+function normalizeDrawings(items: unknown): DrawingObject[] {
+	return filterLabeledDrawings(items).flatMap((item) => {
+		const symbol = normalizeBingxPerpetualSymbol(item.symbol);
+		return symbol ? [{ ...item, symbol }] : [];
+	});
+}
+
+function getStorageKey(symbol: string): string | null {
+	const normalized = normalizeBingxPerpetualSymbol(symbol);
+	return normalized ? `${LS_PREFIX}${normalized}` : null;
+}
+
+export function migrateDrawingStorageSymbols(): void {
+	try {
+		const drawingKeys: string[] = [];
+		const drawingsBySymbol = new Map<string, DrawingObject[]>();
+		for (let index = 0; index < window.localStorage.length; index += 1) {
+			const key = window.localStorage.key(index);
+			if (!key?.startsWith(LS_PREFIX)) continue;
+			drawingKeys.push(key);
+
+			let drawings: DrawingObject[] = [];
+			try {
+				const raw = window.localStorage.getItem(key);
+				drawings = raw ? normalizeDrawings(JSON.parse(raw) as unknown) : [];
+			} catch {
+				continue;
+			}
+
+			for (const drawing of drawings) {
+				const grouped = drawingsBySymbol.get(drawing.symbol) ?? [];
+				if (!grouped.some((existing) => existing.id === drawing.id)) {
+					grouped.push(drawing);
+					drawingsBySymbol.set(drawing.symbol, grouped);
+				}
+			}
+		}
+
+		const targetKeys = new Set<string>();
+		for (const [symbol, drawings] of drawingsBySymbol) {
+			const key = `${LS_PREFIX}${symbol}`;
+			window.localStorage.setItem(key, JSON.stringify(
+				drawings.slice(0, MAX_OBJECTS_PER_SYMBOL)
+			));
+			targetKeys.add(key);
+		}
+		for (const key of drawingKeys) {
+			if (!targetKeys.has(key)) window.localStorage.removeItem(key);
+		}
+	} catch {
+		// Keep the terminal usable when localStorage is unavailable.
+	}
 }
 
 export function loadDrawingsForSymbol(symbol: string): DrawingObject[] {
 	try {
-		const raw = window.localStorage.getItem(getStorageKey(symbol));
+		const key = getStorageKey(symbol);
+		if (!key) return [];
+		const raw = window.localStorage.getItem(key);
 		if (!raw) return [];
 		const parsed = JSON.parse(raw) as unknown;
-		return filterLabeledDrawings(parsed).slice(0, MAX_OBJECTS_PER_SYMBOL);
+		return normalizeDrawings(parsed).slice(0, MAX_OBJECTS_PER_SYMBOL);
 	} catch {
 		return [];
 	}
@@ -116,9 +170,11 @@ export function loadDrawingsForSymbol(symbol: string): DrawingObject[] {
 
 export function saveDrawingsForSymbol(symbol: string, items: readonly DrawingObject[]): void {
 	try {
+		const key = getStorageKey(symbol);
+		if (!key) return;
 		// В постоянную память символа пишем только элементы с текстовой меткой
-		const bounded = filterLabeledDrawings(items).slice(0, MAX_OBJECTS_PER_SYMBOL);
-		window.localStorage.setItem(getStorageKey(symbol), JSON.stringify(bounded));
+		const bounded = normalizeDrawings(items).slice(0, MAX_OBJECTS_PER_SYMBOL);
+		window.localStorage.setItem(key, JSON.stringify(bounded));
 	} catch {
 		// Игнорируем возможные ошибки записи в localStorage (например, квота)
 	}
@@ -126,7 +182,9 @@ export function saveDrawingsForSymbol(symbol: string, items: readonly DrawingObj
 
 export function clearDrawingsForSymbol(symbol: string): void {
 	try {
-		window.localStorage.removeItem(getStorageKey(symbol));
+		const key = getStorageKey(symbol);
+		if (!key) return;
+		window.localStorage.removeItem(key);
 	} catch {
 		// Keep the active chart responsive if localStorage is unavailable.
 	}

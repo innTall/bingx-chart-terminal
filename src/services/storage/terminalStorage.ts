@@ -1,3 +1,5 @@
+import { normalizeBingxPerpetualSymbol } from '../../config/watchlist';
+
 export type WatchlistMarkerColor = 'none' | 'green' | 'yellow' | 'red' | 'white';
 
 const WATCHLIST_SYMBOLS_KEY = 'rm_chart:watchlist_symbols:v1';
@@ -49,26 +51,34 @@ export function saveFractalsVisible(visible: boolean): void {
 	}
 }
 
-export function normalizeWatchlistSymbol(input: string): string {
-  const compact = input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (!compact) return '';
-  return compact.endsWith('USDT') ? compact : `${compact}-USDT`;
+function normalizeSymbolList(values: readonly unknown[]): string[] {
+  return [...new Set(values
+    .map(normalizeBingxPerpetualSymbol)
+    .filter((symbol): symbol is string => symbol !== null))];
 }
 
 export function loadWatchlistSymbols(defaultSymbols: readonly string[]): string[] {
   try {
     const raw = window.localStorage.getItem(WATCHLIST_SYMBOLS_KEY);
-    if (!raw) return [...defaultSymbols];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [...defaultSymbols];
+    const fallback = normalizeSymbolList(defaultSymbols);
+    if (!raw) {
+      window.localStorage.setItem(WATCHLIST_SYMBOLS_KEY, JSON.stringify(fallback));
+      return fallback;
+    }
 
-    const normalized = parsed
-      .filter((value): value is string => typeof value === 'string')
-      .map(normalizeWatchlistSymbol)
-      .filter((symbol) => symbol.length > 0);
-    return normalized.length > 0 ? [...new Set(normalized)] : [...defaultSymbols];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch {
+      window.localStorage.setItem(WATCHLIST_SYMBOLS_KEY, JSON.stringify(fallback));
+      return fallback;
+    }
+    const normalized = normalizeSymbolList(Array.isArray(parsed) ? parsed : []);
+    const result = normalized.length > 0 ? normalized : fallback;
+    window.localStorage.setItem(WATCHLIST_SYMBOLS_KEY, JSON.stringify(result));
+    return result;
   } catch {
-    return [...defaultSymbols];
+    return normalizeSymbolList(defaultSymbols);
   }
 }
 
@@ -76,7 +86,7 @@ export function saveWatchlistSymbols(symbols: readonly string[]): void {
   try {
     window.localStorage.setItem(
       WATCHLIST_SYMBOLS_KEY,
-      JSON.stringify([...new Set(symbols.map(normalizeWatchlistSymbol).filter(Boolean))])
+      JSON.stringify(normalizeSymbolList(symbols))
     );
   } catch {
     // Ignore storage errors in quota-limited or private browsing contexts.
@@ -87,15 +97,26 @@ export function loadWatchlistMarkers(): Record<string, WatchlistMarkerColor> {
   try {
     const raw = window.localStorage.getItem(MARKERS_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch {
+      window.localStorage.setItem(MARKERS_KEY, '{}');
+      return {};
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      window.localStorage.setItem(MARKERS_KEY, '{}');
+      return {};
+    }
 
     const result: Record<string, WatchlistMarkerColor> = {};
     for (const [symbol, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof symbol === 'string' && typeof val === 'string' && VALID_MARKERS.has(val)) {
-        result[symbol.toUpperCase()] = val as WatchlistMarkerColor;
+      const normalized = normalizeBingxPerpetualSymbol(symbol);
+      if (normalized && typeof val === 'string' && VALID_MARKERS.has(val)) {
+        result[normalized] = val as WatchlistMarkerColor;
       }
     }
+    window.localStorage.setItem(MARKERS_KEY, JSON.stringify(result));
     return result;
   } catch {
     return {};
@@ -104,7 +125,14 @@ export function loadWatchlistMarkers(): Record<string, WatchlistMarkerColor> {
 
 export function saveWatchlistMarkers(markers: Record<string, WatchlistMarkerColor>): void {
   try {
-    window.localStorage.setItem(MARKERS_KEY, JSON.stringify(markers));
+    const normalized: Record<string, WatchlistMarkerColor> = {};
+    for (const [symbol, marker] of Object.entries(markers)) {
+      const normalizedSymbol = normalizeBingxPerpetualSymbol(symbol);
+      if (normalizedSymbol && VALID_MARKERS.has(marker)) {
+        normalized[normalizedSymbol] = marker;
+      }
+    }
+    window.localStorage.setItem(MARKERS_KEY, JSON.stringify(normalized));
   } catch {
     // Игнорируем ошибки хранилища
   }

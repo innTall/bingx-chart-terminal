@@ -77,3 +77,12 @@ export function toDisplaySymbol(apiSymbol: string): string {
   const dashIndex = normalized.indexOf('-');
   return dashIndex > 0 ? normalized.slice(0, dashIndex) : normalized;
 }
+
+export function normalizeBingxPerpetualSymbol(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toUpperCase();
+  const contractMatch = normalized.match(/^([A-Z0-9]{1,30})(?:[-/])?(USDT|USDC)$/);
+  if (contractMatch) return `${contractMatch[1]}-${contractMatch[2]}`;
+
+  return /^[A-Z0-9]{1,30}$/.test(normalized) ? `${normalized}-USDT` : null;
+}

@@ -9,6 +9,7 @@ import TopHeader, {
 } from '../components/TopHeader.vue';
 import WatchlistPanel from '../components/WatchlistPanel.vue';
 import {
+	normalizeBingxPerpetualSymbol,
 	toDisplaySymbol,
 	WATCHLIST_SYMBOLS,
 	type Timeframe,
@@ -23,6 +24,7 @@ import {
 import {
 	loadTriggeredAlertEvents,
 	loadAllAlerts,
+	migrateAlertStorageSymbols,
 	saveAlertsForSymbol,
 	saveTriggeredAlertEvents,
 } from '../services/storage/alertsStorage';
@@ -36,6 +38,7 @@ import { playAlertSound } from '../utils/alertSound';
 import {
 	clearDrawingsForSymbol,
 	loadDrawingsForSymbol,
+	migrateDrawingStorageSymbols,
 	saveDrawingsForSymbol,
 } from '../services/storage/drawingsStorage';
 import {
@@ -49,6 +52,8 @@ import type { DrawingObject, DrawingPreset } from '../types/drawings';
 import type { Candle } from '../types/market';
 import { sendScreenshotToTelegram } from '../services/telegram/sendScreenshot';
 
+migrateAlertStorageSymbols();
+migrateDrawingStorageSymbols();
 const initialWatchlistSymbols = loadWatchlistSymbols(WATCHLIST_SYMBOLS);
 const symbols = ref<MarketSymbolItem[]>(
 	initialWatchlistSymbols.map((sym) => ({
@@ -58,7 +63,9 @@ const symbols = ref<MarketSymbolItem[]>(
 	}))
 );
 
-const activeSymbol = ref<string>(WATCHLIST_SYMBOLS[0] ?? 'BTC-USDT');
+const activeSymbol = ref<string>(
+	normalizeBingxPerpetualSymbol(WATCHLIST_SYMBOLS[0]) ?? 'BTC-USDT'
+);
 const activeTimeframe = ref<Timeframe>('4h');
 const activeSource = ref<DataSourceType>('bingx');
 const activeTool = ref<DrawingToolType>('none');
@@ -84,7 +91,8 @@ const activeAlertSymbols = computed(() => [
 	...new Set(
 		alerts.value
 			.filter((alert) => alert.active)
-			.map((alert) => alert.symbol.trim().toUpperCase())
+			.map((alert) => normalizeBingxPerpetualSymbol(alert.symbol))
+			.filter((symbol): symbol is string => symbol !== null)
 	),
 ]);
 
@@ -107,9 +115,10 @@ function handleToggleFractals() {
 }
 
 function applySymbolPrice(symbol: string, price: number) {
-	const upper = symbol.toUpperCase();
+	const normalized = normalizeBingxPerpetualSymbol(symbol);
+	if (!normalized) return;
 	symbols.value = symbols.value.map((item) =>
-		item.symbol === upper ? { ...item, price } : item
+		item.symbol === normalized ? { ...item, price } : item
 	);
 }
 
@@ -119,18 +128,18 @@ function persistWatchlist(next: MarketSymbolItem[]) {
 }
 
 function addWatchlistSymbol(symbol: string) {
-	const upper = symbol.trim().toUpperCase();
-	if (!upper || symbols.value.some((item) => item.symbol === upper)) return;
+	const normalized = normalizeBingxPerpetualSymbol(symbol);
+	if (!normalized || symbols.value.some((item) => item.symbol === normalized)) return;
 	persistWatchlist([
 		...symbols.value,
-		{ symbol: upper, label: toDisplaySymbol(upper), price: null },
+		{ symbol: normalized, label: toDisplaySymbol(normalized), price: null },
 	]);
 }
 
 function removeWatchlistSymbol(symbol: string) {
-	const upper = symbol.trim().toUpperCase();
-	if (upper === activeSymbol.value.trim().toUpperCase()) return;
-	persistWatchlist(symbols.value.filter((item) => item.symbol !== upper));
+	const normalized = normalizeBingxPerpetualSymbol(symbol);
+	if (!normalized || normalized === activeSymbol.value) return;
+	persistWatchlist(symbols.value.filter((item) => item.symbol !== normalized));
 }
 
 function loadDrawings(symbol: string) {
@@ -152,15 +161,18 @@ function handleClearDrawings() {
 }
 
 function syncAlerts(nextItems: PriceAlert[]) {
-	const symbolsToPersist = new Set([
-		...alerts.value.map((item) => item.symbol.trim().toUpperCase()),
-		...nextItems.map((item) => item.symbol.trim().toUpperCase()),
-	]);
+	const symbolsToPersist = new Set(
+		[...alerts.value, ...nextItems]
+			.map((item) => normalizeBingxPerpetualSymbol(item.symbol))
+			.filter((symbol): symbol is string => symbol !== null)
+	);
 	alerts.value = nextItems;
 	for (const symbol of symbolsToPersist) {
 		saveAlertsForSymbol(
 			symbol,
-			nextItems.filter((item) => item.symbol.trim().toUpperCase() === symbol)
+			nextItems.filter(
+				(item) => normalizeBingxPerpetualSymbol(item.symbol) === symbol
+			)
 		);
 	}
 }
@@ -231,7 +243,8 @@ async function pollActiveAlertPrices() {
 	const activeBySymbol = new Map<string, PriceAlert[]>();
 	for (const alert of alerts.value) {
 		if (!alert.active) continue;
-		const symbol = alert.symbol.trim().toUpperCase();
+		const symbol = normalizeBingxPerpetualSymbol(alert.symbol);
+		if (!symbol) continue;
 		const grouped = activeBySymbol.get(symbol) ?? [];
 		grouped.push(alert);
 		activeBySymbol.set(symbol, grouped);
@@ -263,7 +276,10 @@ async function pollActiveAlertPrices() {
 
 			const now = Date.now();
 			nextAlerts = nextAlerts.map((alert) => {
-				if (!alert.active || alert.symbol.trim().toUpperCase() !== symbol) return alert;
+				if (
+					!alert.active ||
+					normalizeBingxPerpetualSymbol(alert.symbol) !== symbol
+				) return alert;
 
 				const crossedUp = previousPrice < alert.price && currentPrice >= alert.price;
 				const crossedDown = previousPrice > alert.price && currentPrice <= alert.price;

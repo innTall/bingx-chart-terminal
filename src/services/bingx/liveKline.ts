@@ -1,4 +1,7 @@
-import type { Timeframe } from '../../config/watchlist';
+import {
+  normalizeBingxPerpetualSymbol,
+  type Timeframe,
+} from '../../config/watchlist';
 import type { Candle } from '../../types/market';
 import { fetchBingxKlines } from './klines';
 
@@ -20,6 +23,10 @@ export function startLiveKlineStream(params: {
     onCandle,
     onError,
   } = params;
+  const normalizedSymbol = normalizeBingxPerpetualSymbol(symbol);
+  if (!normalizedSymbol) {
+    throw new Error(`Invalid BingX perpetual symbol "${symbol}".`);
+  }
 
   let stopped = false;
   let timerId: number | null = null;
@@ -33,7 +40,7 @@ export function startLiveKlineStream(params: {
 
     try {
       const recent = await fetchBingxKlines({
-        symbol,
+        symbol: normalizedSymbol,
         interval: timeframe,
         limit: 3,
         signal: controller.signal,
