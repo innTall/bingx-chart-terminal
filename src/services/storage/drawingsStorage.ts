@@ -103,6 +103,7 @@ function filterLabeledDrawings(items: unknown): DrawingObject[] {
 
 function normalizeDrawings(items: unknown): DrawingObject[] {
 	return filterLabeledDrawings(items).flatMap((item) => {
+		if (item.source === 'auto') return [];
 		const symbol = normalizeBingxPerpetualSymbol(item.symbol);
 		return symbol ? [{ ...item, symbol }] : [];
 	});
@@ -173,7 +174,9 @@ export function saveDrawingsForSymbol(symbol: string, items: readonly DrawingObj
 		const key = getStorageKey(symbol);
 		if (!key) return;
 		// В постоянную память символа пишем только элементы с текстовой меткой
-		const bounded = normalizeDrawings(items).slice(0, MAX_OBJECTS_PER_SYMBOL);
+		const bounded = normalizeDrawings(items)
+			.filter((item) => item.source !== 'auto')
+			.slice(0, MAX_OBJECTS_PER_SYMBOL);
 		window.localStorage.setItem(key, JSON.stringify(bounded));
 	} catch {
 		// Игнорируем возможные ошибки записи в localStorage (например, квота)

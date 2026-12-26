@@ -4,6 +4,9 @@ import type { Timeframe } from '../config/watchlist';
 export type DrawingKind = 'ray' | 'rectangle' | 'segment' | 'trend' | 'fibo' | 'buy_sell';
 export type FiboDirection = 'up' | 'down';
 export type BuySellSide = 'buy' | 'sell';
+export type DrawingSource = 'manual' | 'auto';
+export type AutoKeyLevelType = 'FH' | 'FL' | 'Raid';
+export type AutoRaidDirection = 'high' | 'low';
 
 export interface PriceTimePoint {
   time: UTCTimestamp;
@@ -14,11 +17,23 @@ export interface DrawingStyle {
   color: string;
   lineWidth: number;
   label: string;
+  lineStyle?: 'solid' | 'dotted';
+}
+
+export interface AutoDrawingMetadata {
+  levelType: AutoKeyLevelType;
+  direction?: AutoRaidDirection;
+  reRaid?: boolean;
+  fractalTime?: number;
 }
 
 export interface DrawingObject {
   id: string;
   symbol: string;
+  source?: DrawingSource;
+  autoMetadata?: AutoDrawingMetadata;
+  /** True when a user has explicitly edited the drawing label. */
+  customLabel?: boolean;
   kind: DrawingKind;
   direction?: FiboDirection;
   side?: BuySellSide;

@@ -38,6 +38,9 @@ const props = defineProps<{
 	alertPlacing: boolean;
 	capturingScreenshot?: boolean;
 	fractalsVisible: boolean;
+	autoEnabled: boolean;
+	autoBusy: boolean;
+	autoError: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -51,6 +54,9 @@ const emit = defineEmits<{
 	(e: 'capture-screenshot'): void;
 	(e: 'clear-drawings'): void;
 	(e: 'toggle-fractals'): void;
+	(e: 'toggle-auto'): void;
+	(e: 'update-auto'): void;
+	(e: 'delete-auto'): void;
 }>();
 
 const toolbarRef = ref<HTMLElement | null>(null);
@@ -119,6 +125,11 @@ function handleDocumentKeyDown(event: KeyboardEvent) {
 function confirmClearDrawings() {
 	clearPromptOpen.value = false;
 	emit('clear-drawings');
+}
+
+function confirmDeleteAutoDrawings() {
+	if (!window.confirm('Delete all auto drawings for this symbol?')) return;
+	emit('delete-auto');
 }
 
 onMounted(() => {
@@ -319,6 +330,31 @@ onBeforeUnmount(() => {
 						" @click="emit('toggle-fractals')">
 					F3
 				</button>
+
+				<div class="flex items-center gap-1 border-l border-slate-800 pl-1">
+					<button type="button" title="Toggle automatic 1d and 4h key levels"
+						:aria-pressed="autoEnabled"
+						class="rounded px-2 py-1 text-[11px] font-semibold transition"
+						:class="autoEnabled
+							? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/50'
+							: 'text-slate-400 hover:bg-neutral-800 hover:text-slate-200'"
+						@click="emit('toggle-auto')">
+						Auto
+					</button>
+					<button type="button" title="Recalculate automatic 1d and 4h key levels"
+						:aria-busy="autoBusy"
+						class="rounded px-2 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-neutral-800 hover:text-white disabled:cursor-wait disabled:opacity-60"
+						@click="emit('update-auto')">
+						Update
+					</button>
+					<button type="button" title="Delete automatic drawings for this symbol"
+						class="rounded px-2 py-1 text-[11px] font-semibold text-rose-300 transition hover:bg-rose-950/50 hover:text-rose-200"
+						@click="confirmDeleteAutoDrawings">
+						Delete A
+					</button>
+				</div>
+				<span v-if="autoError" role="alert" class="max-w-48 truncate text-[10px] text-rose-300"
+					:title="autoError">{{ autoError }}</span>
 
 				<button type="button" title="Place price alert" aria-label="Place price alert" :aria-pressed="alertPlacing"
 					class="flex items-center justify-center rounded border px-2 py-1 transition" :class="alertPlacing

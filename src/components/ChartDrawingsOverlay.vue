@@ -93,6 +93,7 @@ const selectedDrawing = computed(
 );
 
 function canEditDrawing(drawing: DrawingObject): boolean {
+	if (drawing.source === 'auto') return false;
 	if (drawing.kind === 'buy_sell' || drawing.kind === 'trend') {
 		return drawing.sourceTimeframe === props.timeframe;
 	}
@@ -368,9 +369,21 @@ function buildInitialStyle(kind: DrawingKind): DrawingObject['style'] {
 	return { ...DEFAULT_DRAWING_STYLE };
 }
 
+function usesCustomPresetLabel(kind: DrawingKind): boolean {
+	return (
+		props.activePreset?.kind === kind &&
+		props.activePreset.id.startsWith('preset_') &&
+		props.activePreset.label.trim().length > 0
+	);
+}
+
 function commitDrawings(next: DrawingObject[]) {
 	emit('update:drawings', next);
 	bumpRender();
+}
+
+function manualDrawingCount(): number {
+	return props.drawings.filter((drawing) => drawing.source !== 'auto').length;
 }
 
 function handleOverlayPointerDown(event: PointerEvent) {
@@ -385,7 +398,7 @@ function handleOverlayPointerDown(event: PointerEvent) {
 	if (isPositionTool) {
 		const existingPosition = props.drawings.some((drawing) => drawing.kind === 'buy_sell');
 		if (existingPosition && !window.confirm('Change?')) return;
-		if (!existingPosition && props.drawings.length >= 20) return;
+		if (!existingPosition && manualDrawingCount() >= 20) return;
 
 		const side = props.activeTool === 'position-buy' ? 'buy' : 'sell';
 		const range = point.price * 0.01;
@@ -430,7 +443,7 @@ function handleOverlayPointerDown(event: PointerEvent) {
 		const second = pickFractal(event, requiredType);
 		pendingTrendStart.value = null;
 		if (!second) return;
-		if (props.drawings.length >= 20) return;
+		if (manualDrawingCount() >= 20) return;
 
 		const start = { time: first.time as UTCTimestamp, price: first.price };
 		const end = { time: second.time as UTCTimestamp, price: second.price };
@@ -461,7 +474,7 @@ function handleOverlayPointerDown(event: PointerEvent) {
 
 	if (props.activeTool === 'fibo-up' || props.activeTool === 'fibo-down') {
 		if (!pendingFiboStart.value) {
-			if (props.drawings.length >= 20) return;
+			if (manualDrawingCount() >= 20) return;
 			const direction = props.activeTool === 'fibo-up' ? 'up' : 'down';
 			pendingFiboStart.value = {
 				point,
@@ -495,12 +508,13 @@ function handleOverlayPointerDown(event: PointerEvent) {
 	}
 
 	if (props.activeTool === 'ray') {
-		if (props.drawings.length >= 20) return;
+		if (manualDrawingCount() >= 20) return;
 		const id = `ray_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 		const nextItem: DrawingObject = {
 			id,
 			symbol: props.symbol,
 			kind: 'ray',
+			customLabel: usesCustomPresetLabel('ray'),
 			start: point,
 			sourceTimeframe: props.timeframe,
 			style: buildInitialStyle('ray'),
@@ -513,7 +527,7 @@ function handleOverlayPointerDown(event: PointerEvent) {
 	}
 
 	if (props.activeTool === 'rectangle') {
-		if (props.drawings.length >= 20) return;
+		if (manualDrawingCount() >= 20) return;
 		const id = `rect_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 		const nextItem: DrawingObject = {
 			id,
@@ -533,12 +547,13 @@ function handleOverlayPointerDown(event: PointerEvent) {
 	}
 
 	if (props.activeTool === 'segment') {
-		if (props.drawings.length >= 20) return;
+		if (manualDrawingCount() >= 20) return;
 		const id = `seg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 		const nextItem: DrawingObject = {
 			id,
 			symbol: props.symbol,
 			kind: 'segment',
+			customLabel: usesCustomPresetLabel('segment'),
 			start: point,
 			end: { time: point.time, price: point.price },
 			sourceTimeframe: props.timeframe,
@@ -882,7 +897,15 @@ function updateSelectedStyle(patch: Partial<DrawingObject['style']>) {
 	if (!drawing || !canEditDrawing(drawing)) return;
 	commitDrawings(
 		props.drawings.map((d) =>
-			d.id === id ? { ...d, style: { ...d.style, ...patch } } : d
+			d.id === id
+				? {
+						...d,
+						...(patch.label !== undefined
+							? { customLabel: patch.label.trim().length > 0 }
+							: {}),
+						style: { ...d.style, ...patch },
+					}
+				: d
 		)
 	);
 }
@@ -916,12 +939,42 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 	const fullWidth = overlayRef.value?.clientWidth ?? 800;
 	const paneWidth = props.chart?.timeScale().width() ?? fullWidth;
 	const currentSeconds = TIMEFRAME_SECONDS[props.timeframe];
-	const visibleDrawings = props.drawings.filter((drawing) => {
+	const timeframeDrawings = props.drawings.filter((drawing) => {
 		if (drawing.kind === 'fibo' || drawing.kind === 'buy_sell' || drawing.kind === 'trend') {
 			return drawing.sourceTimeframe === props.timeframe;
 		}
 		if (!drawing.sourceTimeframe) return true;
 		return currentSeconds <= TIMEFRAME_SECONDS[drawing.sourceTimeframe];
+	});
+	const autoLevelPrices = timeframeDrawings
+		.filter(
+			(drawing) =>
+				drawing.source === 'auto' &&
+				drawing.kind === 'ray' &&
+				(drawing.autoMetadata?.levelType === 'FH' ||
+					drawing.autoMetadata?.levelType === 'FL')
+		)
+		.map((drawing) => normalizeInstrumentPrice(drawing.start.price));
+	const visibleDrawings = timeframeDrawings.filter((drawing) => {
+		if (
+			drawing.source === 'auto' ||
+			drawing.kind === 'buy_sell' ||
+			drawing.kind === 'fibo' ||
+			drawing.kind === 'trend' ||
+			(drawing.customLabel ?? drawing.style.label.trim().length > 0)
+		) {
+			return true;
+		}
+		const isHorizontalLevel =
+			drawing.kind === 'ray' ||
+			(drawing.kind === 'segment' &&
+				drawing.end !== undefined &&
+				drawing.start.price === drawing.end.price);
+		if (!isHorizontalLevel) return true;
+		const manualPrice = normalizeInstrumentPrice(drawing.start.price);
+		return !autoLevelPrices.some(
+			(autoPrice) => Math.abs(manualPrice - autoPrice) === 0
+		);
 	});
 	return projectDrawings(visibleDrawings, {
 		timeToX,
@@ -936,6 +989,17 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 		buySellEndX: getBuySellX,
 	});
 });
+
+function normalizeInstrumentPrice(price: number): number {
+	const referencePrice =
+		props.candles[props.candles.length - 1]?.close ?? price;
+	const integerLength = Math.trunc(Math.abs(referencePrice)).toString().length;
+	const precision =
+		integerLength >= 6
+			? 0
+			: Math.min(5, Math.max(0, 7 - integerLength - 1));
+	return Number(price.toFixed(precision));
+}
 
 watch(
 	() => [props.chart, props.series, props.symbol, props.timeframe],

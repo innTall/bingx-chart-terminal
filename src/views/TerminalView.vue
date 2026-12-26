@@ -15,6 +15,14 @@ import {
 	type Timeframe,
 } from '../config/watchlist';
 import { fetchBingxKlines } from '../services/bingx/klines';
+import {
+	calculateAutoKeyLevels,
+	createEmptyAutoMarkupState,
+	loadAutoMarkupState,
+	removeAutoMarkupState,
+	saveAutoMarkupState,
+	type AutoMarkupState,
+} from '../services/autoKeyLevels';
 import { startLiveKlineStream, type LiveKlineSubscription } from '../services/bingx/liveKline';
 import {
 	fetchBingxContracts,
@@ -66,6 +74,20 @@ const symbols = ref<MarketSymbolItem[]>(
 const activeSymbol = ref<string>(
 	normalizeBingxPerpetualSymbol(WATCHLIST_SYMBOLS[0]) ?? 'BTC-USDT'
 );
+const autoError = ref<string | null>(null);
+
+function readAutoState(symbol: string): AutoMarkupState {
+	try {
+		autoError.value = null;
+		return loadAutoMarkupState(symbol);
+	} catch (error) {
+		autoError.value =
+			error instanceof Error ? error.message : 'Failed to load automatic drawings.';
+		return createEmptyAutoMarkupState(symbol);
+	}
+}
+
+const autoState = ref<AutoMarkupState>(readAutoState(activeSymbol.value));
 const activeTimeframe = ref<Timeframe>('4h');
 const activeSource = ref<DataSourceType>('bingx');
 const activeTool = ref<DrawingToolType>('none');
@@ -75,7 +97,11 @@ const fractalsVisible = ref<boolean>(loadFractalsVisible());
 const presets = ref<DrawingPreset[]>(loadDrawingPresets());
 const activePreset = ref<DrawingPreset | null>(null);
 
-const drawings = ref<DrawingObject[]>([]);
+const manualDrawings = ref<DrawingObject[]>([]);
+const chartDrawings = computed(() => [
+	...manualDrawings.value,
+	...autoState.value.drawings,
+]);
 const alerts = ref<PriceAlert[]>([]);
 const alertPlacing = ref<boolean>(false);
 const triggeredAlerts = ref<TriggeredAlertEvent[]>([]);
@@ -103,6 +129,8 @@ let toastTimerId: number | null = null;
 
 let klinesRequestSeq = 0;
 let activeAbortController: AbortController | null = null;
+let autoRequestSeq = 0;
+let autoAbortController: AbortController | null = null;
 let liveSub: LiveKlineSubscription | null = null;
 let pricesTimerId: number | null = null;
 let alertPricesTimerId: number | null = null;
@@ -143,21 +171,150 @@ function removeWatchlistSymbol(symbol: string) {
 }
 
 function loadDrawings(symbol: string) {
-	drawings.value = loadDrawingsForSymbol(symbol);
+	manualDrawings.value = loadDrawingsForSymbol(symbol);
 }
 
 function handleDrawingsUpdate(nextItems: DrawingObject[]) {
 	const symbolKey = activeSymbol.value;
-	drawings.value = nextItems;
-	saveDrawingsForSymbol(symbolKey, nextItems);
+	manualDrawings.value = nextItems.filter((item) => item.source !== 'auto');
+	saveDrawingsForSymbol(symbolKey, manualDrawings.value);
 }
 
 function handleClearDrawings() {
 	clearDrawingsForSymbol(activeSymbol.value);
-	drawings.value = [];
+	manualDrawings.value = [];
 	activeTool.value = 'none';
 	activePreset.value = null;
 	chartStageRef.value?.clearDrawingSelection();
+}
+
+function abortAutoCalculation() {
+	autoRequestSeq += 1;
+	autoAbortController?.abort();
+	autoAbortController = null;
+	if (autoState.value.status === 'running') {
+		const settledState: AutoMarkupState = {
+			...autoState.value,
+			status: autoState.value.enabled ? 'idle' : 'paused',
+			requestId: autoRequestSeq,
+		};
+		autoState.value = settledState;
+		try {
+			saveAutoMarkupState(settledState);
+		} catch (error) {
+			handleAutoStorageError(error);
+		}
+	}
+}
+
+function handleAutoStorageError(error: unknown) {
+	autoError.value =
+		error instanceof Error ? error.message : 'Failed to save automatic drawings.';
+}
+
+function runAutoCalculation(force = false) {
+	const symbol = activeSymbol.value;
+	if ((!autoState.value.enabled && !force) || autoState.value.symbol !== symbol) return;
+
+	abortAutoCalculation();
+	const requestId = ++autoRequestSeq;
+	const controller = new AbortController();
+	autoAbortController = controller;
+	const runningState: AutoMarkupState = {
+		...autoState.value,
+		status: 'running',
+		requestId,
+	};
+	autoState.value = runningState;
+	try {
+		saveAutoMarkupState(runningState);
+	} catch (error) {
+		controller.abort();
+		autoAbortController = null;
+		autoState.value = { ...runningState, status: 'error' };
+		handleAutoStorageError(error);
+		return;
+	}
+
+	void calculateAutoKeyLevels(runningState, controller.signal)
+		.then((result) => {
+			if (
+				controller.signal.aborted ||
+				requestId !== autoRequestSeq ||
+				symbol !== activeSymbol.value
+			) {
+				return;
+			}
+			const nextState: AutoMarkupState = {
+				...runningState,
+				drawings: result.drawings,
+				timeframes: result.timeframes,
+				computedAt: result.computedAt,
+				status: 'ready',
+			};
+			autoState.value = nextState;
+			autoError.value = null;
+			saveAutoMarkupState(nextState);
+		})
+		.catch((error: unknown) => {
+			if (
+				controller.signal.aborted ||
+				requestId !== autoRequestSeq ||
+				(error instanceof DOMException && error.name === 'AbortError')
+			) {
+				return;
+			}
+			const failedState: AutoMarkupState = { ...runningState, status: 'error' };
+			autoState.value = failedState;
+			try {
+				saveAutoMarkupState(failedState);
+			} catch (storageError) {
+				handleAutoStorageError(storageError);
+				return;
+			}
+			handleAutoStorageError(error);
+		})
+		.finally(() => {
+			if (autoAbortController === controller) autoAbortController = null;
+		});
+}
+
+function handleToggleAuto() {
+	const enabled = !autoState.value.enabled;
+	abortAutoCalculation();
+	const nextState: AutoMarkupState = {
+		...autoState.value,
+		enabled,
+		status: enabled ? 'idle' : 'paused',
+		requestId: autoRequestSeq,
+	};
+	autoState.value = nextState;
+	try {
+		saveAutoMarkupState(nextState);
+		autoError.value = null;
+	} catch (error) {
+		handleAutoStorageError(error);
+		return;
+	}
+}
+
+function handleDeleteAutoDrawings() {
+	const enabled = autoState.value.enabled;
+	abortAutoCalculation();
+	try {
+		removeAutoMarkupState(activeSymbol.value);
+		const emptyState: AutoMarkupState = {
+			...createEmptyAutoMarkupState(activeSymbol.value),
+			enabled,
+			status: enabled ? 'idle' : 'paused',
+			requestId: autoRequestSeq,
+		};
+		autoState.value = emptyState;
+		saveAutoMarkupState(emptyState);
+		autoError.value = null;
+	} catch (error) {
+		handleAutoStorageError(error);
+	}
 }
 
 function syncAlerts(nextItems: PriceAlert[]) {
@@ -516,6 +673,7 @@ onMounted(() => {
 	void loadCandles(activeSymbol.value, activeTimeframe.value);
 	void refreshWatchlistPrices();
 	void pollActiveAlertPrices();
+	if (autoState.value.enabled) runAutoCalculation();
 
 	pricesTimerId = window.setInterval(() => {
 		void refreshWatchlistPrices();
@@ -529,16 +687,26 @@ watch(activeSymbol, (nextSymbol) => {
 	activeTool.value = 'none';
 	activePreset.value = null;
 	alertPlacing.value = false;
-	drawings.value = [];
+	abortAutoCalculation();
+	manualDrawings.value = [];
 	loadDrawings(nextSymbol);
-});
+	autoState.value = readAutoState(nextSymbol);
+}, { flush: 'sync' });
 
 watch([activeSymbol, activeTimeframe], ([nextSymbol, nextTf]) => {
 	void loadCandles(nextSymbol, nextTf);
 });
 
+watch(
+	[activeSymbol, activeTimeframe, () => autoState.value.enabled],
+	([_symbol, _timeframe, enabled]) => {
+		if (enabled) runAutoCalculation();
+	}
+);
+
 onBeforeUnmount(() => {
 	activeAbortController?.abort();
+	abortAutoCalculation();
 	liveSub?.stop();
 	if (pricesTimerId !== null) {
 		window.clearInterval(pricesTimerId);
@@ -562,6 +730,9 @@ onBeforeUnmount(() => {
 			@select-preset="activePreset = $event" @delete-preset="handleDeletePreset"
 			@toggle-magnet="magnetEnabled = !magnetEnabled" @toggle-alert-placing="handleToggleAlertPlacing"
 			@toggle-fractals="handleToggleFractals"
+			:auto-enabled="autoState.enabled" :auto-busy="autoState.status === 'running'"
+			:auto-error="autoError" @toggle-auto="handleToggleAuto"
+			@update-auto="runAutoCalculation(true)" @delete-auto="handleDeleteAutoDrawings"
 			@clear-drawings="handleClearDrawings"
 			:capturing-screenshot="capturingScreenshot" @capture-screenshot="handleCaptureScreenshot" />
 
@@ -576,7 +747,7 @@ onBeforeUnmount(() => {
 		<main class="grid min-h-0 flex-1 grid-cols-1 gap-2.5 md:grid-cols-[1fr_180px]">
 			<section class="flex h-full min-h-0 flex-col">
 				<ChartStage ref="chartStageRef" :candles="candles" :latest-candle="latestCandle" :loading="loadingCandles" :error="candleError"
-					:symbol="activeSymbol" :timeframe="activeTimeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :fractals-visible="fractalsVisible" :drawings="drawings"
+					:symbol="activeSymbol" :timeframe="activeTimeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :fractals-visible="fractalsVisible" :drawings="chartDrawings"
 					:active-preset="activePreset" :alerts="alerts" :alert-placing="alertPlacing" @save-preset="handleSavePreset"
 					@update:drawings="handleDrawingsUpdate" @clear-tool="activeTool = 'none'" @create-alert="handleCreateAlert"
 					@update-alert-price="handleUpdateAlertPrice" @delete-alert="deleteAlertById"
