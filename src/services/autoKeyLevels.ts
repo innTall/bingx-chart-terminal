@@ -2,7 +2,11 @@ import {
 	normalizeBingxPerpetualSymbol,
 	TIMEFRAME_SECONDS,
 } from '../config/watchlist';
-import type { AutoRaidDirection, DrawingObject } from '../types/drawings';
+import type {
+	AutoRaidDirection,
+	AutoRaidKind,
+	DrawingObject,
+} from '../types/drawings';
 import { calculateFractals, type Fractal } from '../utils/fractals';
 import { fetchBingxKlines } from './bingx/klines';
 import { fetchBingxContracts } from './bingx/tickers';
@@ -31,6 +35,19 @@ export interface AutoKeyLevelsResult {
 
 const STORAGE_PREFIX = 'bingx_auto_markup:';
 const AUTO_ENABLED_KEY = 'bingx_auto_enabled';
+const ACTIVE_RAID_WINDOW_CANDLES = 20;
+
+type AutoRaidDrawing = DrawingObject & {
+	autoMetadata: {
+		levelType: 'Raid';
+		direction: AutoRaidDirection;
+		fractalTime: number;
+		raidKind?: AutoRaidKind;
+		reRaid?: boolean;
+		tickSize?: number;
+	};
+	end: NonNullable<DrawingObject['end']>;
+};
 
 function emptyTimeframeMetadata(): AutoTimeframeMetadata {
 	return { lastClosedCandleTime: null };
@@ -120,6 +137,13 @@ function isAutoDrawing(value: unknown, symbol: string): value is DrawingObject {
 	if (
 		value.autoMetadata.reRaid !== undefined &&
 		typeof value.autoMetadata.reRaid !== 'boolean'
+	) {
+		return false;
+	}
+	if (
+		value.autoMetadata.raidKind !== undefined &&
+		value.autoMetadata.raidKind !== 'raid' &&
+		value.autoMetadata.raidKind !== 're-raid'
 	) {
 		return false;
 	}
@@ -234,14 +258,21 @@ function makeRaidDrawing(
 	price: number,
 	tickSize: number,
 	fractalTime: number,
-	reRaid: boolean
+	raidKind: AutoRaidKind
 ): DrawingObject {
 	const seconds = TIMEFRAME_SECONDS[timeframe];
 	return {
 		id: `auto_${timeframe}_raid_${direction}_${candleTime}`,
 		symbol,
 		source: 'auto',
-		autoMetadata: { levelType: 'Raid', direction, fractalTime, reRaid, tickSize },
+		autoMetadata: {
+			levelType: 'Raid',
+			direction,
+			fractalTime,
+			raidKind,
+			reRaid: raidKind === 're-raid',
+			tickSize,
+		},
 		kind: 'segment',
 		sourceTimeframe: timeframe,
 		start: { time: fractalTime as DrawingObject['start']['time'], price },
@@ -347,6 +378,15 @@ function calculateTimeframe(
 	const lastClosedCandleTime = closedCandles[closedCandles.length - 1]?.time ?? null;
 	const firstClosedCandleTime = closedCandles[0]?.time;
 	const fractals = calculateFractals(closedCandles);
+	const firstCandleTime =
+		candles.length > 0 ? Number(candles[0].time) : undefined;
+	const latestCandleTime =
+		candles.length > 0 ? Number(candles[candles.length - 1].time) : undefined;
+	const activeRaidWindowStart =
+		latestCandleTime === undefined
+			? Number.POSITIVE_INFINITY
+			: latestCandleTime -
+				(ACTIVE_RAID_WINDOW_CANDLES - 1) * TIMEFRAME_SECONDS[timeframe];
 	const knownFractals = new Set(
 		fractals.map((fractal) => `${fractal.type}_${fractal.time}`)
 	);
@@ -375,38 +415,44 @@ function calculateTimeframe(
 	fractals.sort((a, b) => a.time - b.time);
 
 	const retainedRaids = previousDrawings
-		.filter(
-			(
-				drawing
-			): drawing is DrawingObject & {
-				autoMetadata: {
-					levelType: 'Raid';
-					direction: AutoRaidDirection;
-					fractalTime: number;
-				};
-			} =>
-				drawing.sourceTimeframe === timeframe &&
-				drawing.kind === 'segment' &&
-				drawing.autoMetadata?.levelType === 'Raid' &&
-				(drawing.autoMetadata.direction === 'high' ||
-					drawing.autoMetadata.direction === 'low') &&
-				typeof drawing.autoMetadata.fractalTime === 'number' &&
-				firstClosedCandleTime !== undefined &&
-				drawing.autoMetadata.fractalTime < firstClosedCandleTime
-		)
+		.filter((drawing): drawing is AutoRaidDrawing => {
+			if (
+				drawing.sourceTimeframe !== timeframe ||
+				drawing.kind !== 'segment' ||
+				drawing.autoMetadata?.levelType !== 'Raid' ||
+				(drawing.autoMetadata.direction !== 'high' &&
+					drawing.autoMetadata.direction !== 'low') ||
+				typeof drawing.autoMetadata.fractalTime !== 'number' ||
+				drawing.end === undefined ||
+				firstCandleTime === undefined
+			) {
+				return false;
+			}
+			const breakTime =
+				Number(drawing.end.time) - TIMEFRAME_SECONDS[timeframe];
+			return (
+				breakTime < firstCandleTime &&
+				breakTime >= activeRaidWindowStart
+			);
+		})
 		.sort(
 			(a, b) =>
-				Number(a.end?.time ?? a.start.time) -
-				Number(b.end?.time ?? b.start.time)
+				Number(a.end.time) - Number(b.end.time)
 		)
 		.map((drawing) => ({
 			...drawing,
 			start: {
 				...drawing.start,
-				time: drawing.autoMetadata?.fractalTime as DrawingObject['start']['time'],
+				time: drawing.autoMetadata.fractalTime as DrawingObject['start']['time'],
 				price: normalizePrice(drawing.start.price, tickSize),
 			},
-			autoMetadata: { ...drawing.autoMetadata, tickSize },
+			autoMetadata: {
+				...drawing.autoMetadata,
+				raidKind:
+					drawing.autoMetadata.raidKind ??
+					(drawing.autoMetadata.reRaid ? 're-raid' : 'raid'),
+				tickSize,
+			},
 			style: {
 				...drawing.style,
 				color: '#eab308',
@@ -416,13 +462,16 @@ function calculateTimeframe(
 			},
 		}));
 	const raids: DrawingObject[] = [...retainedRaids];
-	const latestRetainedRaid = retainedRaids[retainedRaids.length - 1];
-	let activeRaidDirection =
-		latestRetainedRaid?.autoMetadata?.direction ?? null;
-	let lastRaidBreakTime =
-		latestRetainedRaid?.end === undefined
-			? null
-			: Number(latestRetainedRaid.end.time) - TIMEFRAME_SECONDS[timeframe];
+	const lastRaidByDirection = new Map<
+		AutoRaidDirection,
+		{ breakTime: number; raidKind: AutoRaidKind }
+	>();
+	for (const drawing of retainedRaids) {
+		lastRaidByDirection.set(drawing.autoMetadata.direction, {
+			breakTime: Number(drawing.end.time) - TIMEFRAME_SECONDS[timeframe],
+			raidKind: drawing.autoMetadata.raidKind ?? 'raid',
+		});
+	}
 	const levelBreaks = new Map<
 		number,
 		Array<{ direction: AutoRaidDirection; fractal: Fractal; price: number }>
@@ -443,7 +492,8 @@ function calculateTimeframe(
 			continue;
 		}
 		const price = normalizePrice(fractal.price, tickSize);
-		const breakout = closedCandles.find(
+		// Keep wick-based breakout detection separate for future close-based Raid/Sweep classification.
+		const breakout = candles.find(
 			(candle) =>
 				candle.time > fractal.time &&
 				(direction === 'high'
@@ -451,41 +501,47 @@ function calculateTimeframe(
 					: candle.low <= price - tickSize)
 		);
 		if (!breakout) continue;
-		const entries = levelBreaks.get(breakout.time) ?? [];
-		entries.push({ direction, fractal, price });
-		levelBreaks.set(breakout.time, entries);
 		raidedFractals.add(`${fractal.type}_${fractal.time}`);
+		if (Number(breakout.time) < activeRaidWindowStart) continue;
+		const entries = levelBreaks.get(Number(breakout.time)) ?? [];
+		entries.push({ direction, fractal, price });
+		levelBreaks.set(Number(breakout.time), entries);
 	}
 
 	for (const [breakTime, breaks] of [...levelBreaks].sort(([a], [b]) => a - b)) {
-		const leftmostBreak = breaks.reduce((leftmost, candidate) =>
-			candidate.fractal.time < leftmost.fractal.time ? candidate : leftmost
-		);
-		const containsOppositeDirections =
-			new Set(breaks.map((entry) => entry.direction)).size > 1;
-		const direction = leftmostBreak.direction;
-		const isReRaid =
-			!containsOppositeDirections &&
-			activeRaidDirection === direction &&
-			lastRaidBreakTime !== null &&
-			leftmostBreak.fractal.time > lastRaidBreakTime;
-		if (!isReRaid) {
-			raids.length = 0;
+		const breaksByDirection = new Map<
+			AutoRaidDirection,
+			Array<{ direction: AutoRaidDirection; fractal: Fractal; price: number }>
+		>();
+		for (const entry of breaks) {
+			const directionBreaks = breaksByDirection.get(entry.direction) ?? [];
+			directionBreaks.push(entry);
+			breaksByDirection.set(entry.direction, directionBreaks);
 		}
-		raids.push(
-			makeRaidDrawing(
-				symbol,
-				timeframe,
-				direction,
-				breakTime,
-				leftmostBreak.price,
-				tickSize,
-				leftmostBreak.fractal.time,
-				isReRaid
-			)
-		);
-		activeRaidDirection = direction;
-		lastRaidBreakTime = breakTime;
+		for (const [direction, directionBreaks] of breaksByDirection) {
+			const leftmostBreak = directionBreaks.reduce((leftmost, candidate) =>
+				candidate.fractal.time < leftmost.fractal.time ? candidate : leftmost
+			);
+			const previousRaid = lastRaidByDirection.get(direction);
+			const raidKind: AutoRaidKind =
+				previousRaid !== undefined &&
+				leftmostBreak.fractal.time > previousRaid.breakTime
+					? 're-raid'
+					: 'raid';
+			raids.push(
+				makeRaidDrawing(
+					symbol,
+					timeframe,
+					direction,
+					breakTime,
+					leftmostBreak.price,
+					tickSize,
+					leftmostBreak.fractal.time,
+					raidKind
+				)
+			);
+			lastRaidByDirection.set(direction, { breakTime, raidKind });
+		}
 	}
 
 	const normalizedCurrentPrice = normalizePrice(currentPrice, tickSize);
