@@ -946,15 +946,14 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 		if (!drawing.sourceTimeframe) return true;
 		return currentSeconds <= TIMEFRAME_SECONDS[drawing.sourceTimeframe];
 	});
-	const autoLevelPrices = timeframeDrawings
+	const autoLevelDrawings = timeframeDrawings
 		.filter(
 			(drawing) =>
 				drawing.source === 'auto' &&
 				drawing.kind === 'ray' &&
 				(drawing.autoMetadata?.levelType === 'FH' ||
 					drawing.autoMetadata?.levelType === 'FL')
-		)
-		.map((drawing) => normalizeInstrumentPrice(drawing.start.price));
+		);
 	const visibleDrawings = timeframeDrawings.filter((drawing) => {
 		if (
 			drawing.source === 'auto' ||
@@ -971,10 +970,13 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 				drawing.end !== undefined &&
 				drawing.start.price === drawing.end.price);
 		if (!isHorizontalLevel) return true;
-		const manualPrice = normalizeInstrumentPrice(drawing.start.price);
-		return !autoLevelPrices.some(
-			(autoPrice) => Math.abs(manualPrice - autoPrice) === 0
-		);
+		return !autoLevelDrawings.some((autoDrawing) => {
+			const tickSize = autoDrawing.autoMetadata?.tickSize;
+			return (
+				normalizeInstrumentPrice(drawing.start.price, tickSize) ===
+				normalizeInstrumentPrice(autoDrawing.start.price, tickSize)
+			);
+		});
 	});
 	return projectDrawings(visibleDrawings, {
 		timeToX,
@@ -990,7 +992,19 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 	});
 });
 
-function normalizeInstrumentPrice(price: number): number {
+function normalizeInstrumentPrice(price: number, tickSize?: number): number {
+	if (tickSize !== undefined && Number.isFinite(tickSize) && tickSize > 0) {
+		const text = tickSize.toString().toLowerCase();
+		const [coefficient, exponentText] = text.split('e');
+		const precision = Math.max(
+			0,
+			Math.min(
+				12,
+				(coefficient?.split('.')[1]?.length ?? 0) - Number(exponentText ?? 0)
+			)
+		);
+		return Number((Math.round(price / tickSize) * tickSize).toFixed(precision));
+	}
 	const referencePrice =
 		props.candles[props.candles.length - 1]?.close ?? price;
 	const integerLength = Math.trunc(Math.abs(referencePrice)).toString().length;

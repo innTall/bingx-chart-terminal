@@ -12,12 +12,29 @@ export interface MarketSymbolItem {
   label: string;
   /** Актуальная цена */
   price: number | null;
+  /** Minimum valid price increment when provided by the exchange. */
+  tickSize?: number | null;
 }
 
 function toOptionalPositiveNumber(value: unknown): number | null {
   if (value === undefined || value === null || value === '') return null;
   const num = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function toContractTickSize(row: Record<string, unknown>): number | null {
+  const explicitTick = toOptionalPositiveNumber(row.tickSize ?? row.priceTick);
+  if (explicitTick !== null) return explicitTick;
+  const rawPrecision = row.pricePrecision;
+  const precision =
+    typeof rawPrecision === 'number'
+      ? rawPrecision
+      : typeof rawPrecision === 'string' && rawPrecision.trim().length > 0
+        ? Number(rawPrecision)
+        : Number.NaN;
+  return Number.isInteger(precision) && precision >= 0 && precision <= 12
+    ? 10 ** -precision
+    : null;
 }
 
 export async function fetchBingxContracts(
@@ -65,6 +82,7 @@ export async function fetchBingxContracts(
       symbol: rawSymbol,
       label: toDisplaySymbol(rawSymbol),
       price,
+      tickSize: toContractTickSize(row),
     });
   }
 
@@ -73,6 +91,7 @@ export async function fetchBingxContracts(
       symbol: normalized,
       label: toDisplaySymbol(normalized),
       price: null,
+      tickSize: null,
     }));
   }
 

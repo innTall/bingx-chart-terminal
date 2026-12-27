@@ -136,12 +136,13 @@ function selectSymbol(symbol: string) {
 }
 
 function handleDocumentKeydown(event: KeyboardEvent) {
-	if (!pendingRemovalSymbol.value) return;
 	if (event.key === 'Escape') {
 		cancelRemoval();
 	} else if (event.key === 'Enter') {
-		event.preventDefault();
-		confirmRemoval();
+		if (pendingRemovalSymbol.value) {
+			event.preventDefault();
+			confirmRemoval();
+		}
 	}
 }
 

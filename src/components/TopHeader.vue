@@ -63,6 +63,8 @@ const toolbarRef = ref<HTMLElement | null>(null);
 const openMenuKind = ref<DrawingKind | null>(null);
 const clearControlRef = ref<HTMLElement | null>(null);
 const clearPromptOpen = ref(false);
+const autoDeleteControlRef = ref<HTMLElement | null>(null);
+const autoDeletePromptOpen = ref(false);
 
 function presetsByKind(kind: DrawingKind): DrawingPreset[] {
 	return props.presets.filter((p) => p.kind === kind);
@@ -114,12 +116,21 @@ function handleDocumentPointerDown(event: PointerEvent) {
 	if (clearPromptOpen.value && clearControl && !clearControl.contains(target)) {
 		clearPromptOpen.value = false;
 	}
+	const autoDeleteControl = autoDeleteControlRef.value;
+	if (
+		autoDeletePromptOpen.value &&
+		autoDeleteControl &&
+		!autoDeleteControl.contains(target)
+	) {
+		autoDeletePromptOpen.value = false;
+	}
 }
 
 function handleDocumentKeyDown(event: KeyboardEvent) {
 	if (event.key !== 'Escape') return;
 	openMenuKind.value = null;
 	clearPromptOpen.value = false;
+	autoDeletePromptOpen.value = false;
 }
 
 function confirmClearDrawings() {
@@ -128,7 +139,7 @@ function confirmClearDrawings() {
 }
 
 function confirmDeleteAutoDrawings() {
-	if (!window.confirm('Delete all auto drawings for this symbol?')) return;
+	autoDeletePromptOpen.value = false;
 	emit('delete-auto');
 }
 
@@ -343,17 +354,36 @@ onBeforeUnmount(() => {
 					</button>
 					<button type="button" title="Recalculate automatic 1d and 4h key levels"
 						:aria-busy="autoBusy"
-						class="rounded px-2 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-neutral-800 hover:text-white disabled:cursor-wait disabled:opacity-60"
+						class="rounded px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-neutral-800 hover:text-white disabled:cursor-wait disabled:opacity-60"
 						@click="emit('update-auto')">
 						Update
 					</button>
-					<button type="button" title="Delete automatic drawings for this symbol"
-						class="rounded px-2 py-1 text-[11px] font-semibold text-rose-300 transition hover:bg-rose-950/50 hover:text-rose-200"
-						@click="confirmDeleteAutoDrawings">
-						Delete A
-					</button>
+					<div ref="autoDeleteControlRef" class="relative">
+						<button type="button" title="Delete automatic drawings for this symbol"
+							aria-label="Delete automatic drawings for this symbol"
+							class="flex items-center gap-0.5 rounded border border-slate-700/80 bg-neutral-900/80 px-2 py-1 text-[11px] font-semibold text-rose-300 transition hover:border-rose-700/70 hover:bg-rose-950/40 hover:text-rose-200"
+							:aria-expanded="autoDeletePromptOpen"
+							@click="autoDeletePromptOpen = !autoDeletePromptOpen">
+							<Trash2 class="h-3.5 w-3.5" />
+							<span>A</span>
+						</button>
+						<div v-if="autoDeletePromptOpen"
+							class="absolute right-0 top-full z-40 mt-1 flex items-center gap-2 whitespace-nowrap rounded border border-slate-700 bg-[#161616] px-2 py-1.5 text-xs shadow-lg">
+							<span class="font-medium text-slate-200">Delete auto?</span>
+							<button type="button"
+								class="rounded px-2 py-0.5 font-medium text-slate-300 transition hover:bg-slate-700 hover:text-white"
+								@click="autoDeletePromptOpen = false">
+								Cancel
+							</button>
+							<button type="button"
+								class="rounded bg-rose-600/80 px-2 py-0.5 font-medium text-white transition hover:bg-rose-500"
+								@click="confirmDeleteAutoDrawings">
+								Delete
+							</button>
+						</div>
+					</div>
 				</div>
-				<span v-if="autoError" role="alert" class="max-w-48 truncate text-[10px] text-rose-300"
+				<span v-if="autoError" role="alert" class="max-w-32 truncate text-[10px] text-rose-300"
 					:title="autoError">{{ autoError }}</span>
 
 				<button type="button" title="Place price alert" aria-label="Place price alert" :aria-pressed="alertPlacing"

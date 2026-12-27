@@ -18,8 +18,10 @@ import { fetchBingxKlines } from '../services/bingx/klines';
 import {
 	calculateAutoKeyLevels,
 	createEmptyAutoMarkupState,
+	loadAutoEnabled,
 	loadAutoMarkupState,
 	removeAutoMarkupState,
+	saveAutoEnabled,
 	saveAutoMarkupState,
 	type AutoMarkupState,
 } from '../services/autoKeyLevels';
@@ -76,10 +78,29 @@ const activeSymbol = ref<string>(
 );
 const autoError = ref<string | null>(null);
 
+function loadGlobalAutoEnabled(): boolean {
+	try {
+		return loadAutoEnabled();
+	} catch (error) {
+		autoError.value =
+			error instanceof Error ? error.message : 'Failed to load Auto setting.';
+		return false;
+	}
+}
+
+const autoEnabled = ref<boolean>(loadGlobalAutoEnabled());
+
 function readAutoState(symbol: string): AutoMarkupState {
 	try {
 		autoError.value = null;
-		return loadAutoMarkupState(symbol);
+		const state = loadAutoMarkupState(symbol);
+		return state.status === 'running'
+			? {
+					...state,
+					status: autoEnabled.value ? 'idle' : 'paused',
+					requestId: null,
+				}
+			: state;
 	} catch (error) {
 		autoError.value =
 			error instanceof Error ? error.message : 'Failed to load automatic drawings.';
@@ -195,7 +216,7 @@ function abortAutoCalculation() {
 	if (autoState.value.status === 'running') {
 		const settledState: AutoMarkupState = {
 			...autoState.value,
-			status: autoState.value.enabled ? 'idle' : 'paused',
+			status: autoEnabled.value ? 'idle' : 'paused',
 			requestId: autoRequestSeq,
 		};
 		autoState.value = settledState;
@@ -214,7 +235,7 @@ function handleAutoStorageError(error: unknown) {
 
 function runAutoCalculation(force = false) {
 	const symbol = activeSymbol.value;
-	if ((!autoState.value.enabled && !force) || autoState.value.symbol !== symbol) return;
+	if ((!autoEnabled.value && !force) || autoState.value.symbol !== symbol) return;
 
 	abortAutoCalculation();
 	const requestId = ++autoRequestSeq;
@@ -280,11 +301,18 @@ function runAutoCalculation(force = false) {
 }
 
 function handleToggleAuto() {
-	const enabled = !autoState.value.enabled;
+	const enabled = !autoEnabled.value;
 	abortAutoCalculation();
+	try {
+		saveAutoEnabled(enabled);
+		autoEnabled.value = enabled;
+		autoError.value = null;
+	} catch (error) {
+		handleAutoStorageError(error);
+		return;
+	}
 	const nextState: AutoMarkupState = {
 		...autoState.value,
-		enabled,
 		status: enabled ? 'idle' : 'paused',
 		requestId: autoRequestSeq,
 	};
@@ -296,17 +324,16 @@ function handleToggleAuto() {
 		handleAutoStorageError(error);
 		return;
 	}
+	if (enabled) runAutoCalculation();
 }
 
 function handleDeleteAutoDrawings() {
-	const enabled = autoState.value.enabled;
 	abortAutoCalculation();
 	try {
 		removeAutoMarkupState(activeSymbol.value);
 		const emptyState: AutoMarkupState = {
 			...createEmptyAutoMarkupState(activeSymbol.value),
-			enabled,
-			status: enabled ? 'idle' : 'paused',
+			status: autoEnabled.value ? 'idle' : 'paused',
 			requestId: autoRequestSeq,
 		};
 		autoState.value = emptyState;
@@ -673,7 +700,7 @@ onMounted(() => {
 	void loadCandles(activeSymbol.value, activeTimeframe.value);
 	void refreshWatchlistPrices();
 	void pollActiveAlertPrices();
-	if (autoState.value.enabled) runAutoCalculation();
+	if (autoEnabled.value) runAutoCalculation();
 
 	pricesTimerId = window.setInterval(() => {
 		void refreshWatchlistPrices();
@@ -691,18 +718,15 @@ watch(activeSymbol, (nextSymbol) => {
 	manualDrawings.value = [];
 	loadDrawings(nextSymbol);
 	autoState.value = readAutoState(nextSymbol);
+	if (autoEnabled.value) runAutoCalculation();
 }, { flush: 'sync' });
 
 watch([activeSymbol, activeTimeframe], ([nextSymbol, nextTf]) => {
 	void loadCandles(nextSymbol, nextTf);
 });
-
-watch(
-	[activeSymbol, activeTimeframe, () => autoState.value.enabled],
-	([_symbol, _timeframe, enabled]) => {
-		if (enabled) runAutoCalculation();
-	}
-);
+watch(activeTimeframe, () => {
+	if (autoEnabled.value) runAutoCalculation();
+});
 
 onBeforeUnmount(() => {
 	activeAbortController?.abort();
@@ -724,15 +748,15 @@ onBeforeUnmount(() => {
 		<TopHeader :active-symbol-label="activeSymbolLabel" :active-timeframe="activeTimeframe"
 			:active-source="activeSource" :active-tool="activeTool" :magnet-enabled="magnetEnabled"
 			:fractals-visible="fractalsVisible"
+			:auto-enabled="autoEnabled" :auto-busy="autoState.status === 'running'"
+			:auto-error="autoError" @toggle-auto="handleToggleAuto"
+			@update-auto="runAutoCalculation(true)" @delete-auto="handleDeleteAutoDrawings"
 			:alert-placing="alertPlacing" :contract-error="contractError" :presets="presets"
 			:active-preset-id="activePreset?.id ?? null" @select-timeframe="activeTimeframe = $event"
 			@select-source="activeSource = $event" @select-tool="alertPlacing = false; activeTool = $event"
 			@select-preset="activePreset = $event" @delete-preset="handleDeletePreset"
 			@toggle-magnet="magnetEnabled = !magnetEnabled" @toggle-alert-placing="handleToggleAlertPlacing"
 			@toggle-fractals="handleToggleFractals"
-			:auto-enabled="autoState.enabled" :auto-busy="autoState.status === 'running'"
-			:auto-error="autoError" @toggle-auto="handleToggleAuto"
-			@update-auto="runAutoCalculation(true)" @delete-auto="handleDeleteAutoDrawings"
 			@clear-drawings="handleClearDrawings"
 			:capturing-screenshot="capturingScreenshot" @capture-screenshot="handleCaptureScreenshot" />
 
@@ -755,10 +779,10 @@ onBeforeUnmount(() => {
 			</section>
 
 			<WatchlistPanel class="h-full min-h-0" :items="symbols" :active-symbol="activeSymbol"
-				:active-alert-symbols="activeAlertSymbols"
-				@select-symbol="activeSymbol = $event"
-				@add-symbol="addWatchlistSymbol"
-				@remove-symbol="removeWatchlistSymbol" />
+					:active-alert-symbols="activeAlertSymbols"
+					@select-symbol="activeSymbol = $event"
+					@add-symbol="addWatchlistSymbol"
+					@remove-symbol="removeWatchlistSymbol" />
 		</main>
 
 		<BottomFooter />

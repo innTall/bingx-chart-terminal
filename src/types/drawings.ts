@@ -25,6 +25,7 @@ export interface AutoDrawingMetadata {
   direction?: AutoRaidDirection;
   reRaid?: boolean;
   fractalTime?: number;
+  tickSize?: number;
 }
 
 export interface DrawingObject {

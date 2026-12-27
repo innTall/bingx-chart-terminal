@@ -1,21 +1,17 @@
 import {
 	normalizeBingxPerpetualSymbol,
 	TIMEFRAME_SECONDS,
-	type Timeframe,
 } from '../config/watchlist';
-import type {
-	AutoRaidDirection,
-	DrawingObject,
-} from '../types/drawings';
+import type { AutoRaidDirection, DrawingObject } from '../types/drawings';
 import { calculateFractals, type Fractal } from '../utils/fractals';
 import { fetchBingxKlines } from './bingx/klines';
+import { fetchBingxContracts } from './bingx/tickers';
 
 export type AutoKeyLevelTimeframe = '1d' | '4h';
 export type AutoMarkupStatus = 'idle' | 'running' | 'ready' | 'paused' | 'error';
 
 export interface AutoTimeframeMetadata {
 	lastClosedCandleTime: number | null;
-	lastRaidDirection: AutoRaidDirection | null;
 }
 
 export interface AutoMarkupState {
@@ -25,7 +21,6 @@ export interface AutoMarkupState {
 	computedAt: number | null;
 	status: AutoMarkupStatus;
 	requestId: number | null;
-	enabled: boolean;
 }
 
 export interface AutoKeyLevelsResult {
@@ -35,11 +30,10 @@ export interface AutoKeyLevelsResult {
 }
 
 const STORAGE_PREFIX = 'bingx_auto_markup:';
-const TIMEFRAMES: readonly AutoKeyLevelTimeframe[] = ['1d', '4h'];
-const MAX_RAID_SEGMENTS_PER_TIMEFRAME = 100;
+const AUTO_ENABLED_KEY = 'bingx_auto_enabled';
 
 function emptyTimeframeMetadata(): AutoTimeframeMetadata {
-	return { lastClosedCandleTime: null, lastRaidDirection: null };
+	return { lastClosedCandleTime: null };
 }
 
 export function createEmptyAutoMarkupState(symbol: string): AutoMarkupState {
@@ -53,8 +47,15 @@ export function createEmptyAutoMarkupState(symbol: string): AutoMarkupState {
 		computedAt: null,
 		status: 'idle',
 		requestId: null,
-		enabled: false,
 	};
+}
+
+export function loadAutoEnabled(): boolean {
+	return window.sessionStorage.getItem(AUTO_ENABLED_KEY) === 'true';
+}
+
+export function saveAutoEnabled(enabled: boolean): void {
+	window.sessionStorage.setItem(AUTO_ENABLED_KEY, String(enabled));
 }
 
 function storageKey(symbol: string): string {
@@ -71,10 +72,7 @@ function isTimeframeMetadata(value: unknown): value is AutoTimeframeMetadata {
 	return isRecord(value) &&
 		(value.lastClosedCandleTime === null ||
 			(typeof value.lastClosedCandleTime === 'number' &&
-				Number.isFinite(value.lastClosedCandleTime))) &&
-		(value.lastRaidDirection === null ||
-			value.lastRaidDirection === 'high' ||
-			value.lastRaidDirection === 'low');
+				Number.isFinite(value.lastClosedCandleTime)));
 }
 
 function isAutoDrawing(value: unknown, symbol: string): value is DrawingObject {
@@ -94,6 +92,14 @@ function isAutoDrawing(value: unknown, symbol: string): value is DrawingObject {
 		typeof value.style.lineWidth !== 'number' ||
 		!Number.isFinite(value.style.lineWidth) ||
 		!isRecord(value.autoMetadata)
+	) {
+		return false;
+	}
+	if (
+		value.autoMetadata.tickSize !== undefined &&
+		(typeof value.autoMetadata.tickSize !== 'number' ||
+			!Number.isFinite(value.autoMetadata.tickSize) ||
+			value.autoMetadata.tickSize <= 0)
 	) {
 		return false;
 	}
@@ -152,7 +158,6 @@ function isAutoMarkupState(value: unknown, symbol: string): value is AutoMarkupS
 			value.status === 'error') &&
 		(value.requestId === null ||
 			(typeof value.requestId === 'number' && Number.isSafeInteger(value.requestId))) &&
-		typeof value.enabled === 'boolean' &&
 		value.drawings.every((drawing) => isAutoDrawing(drawing, symbol));
 }
 
@@ -171,7 +176,14 @@ export function loadAutoMarkupState(symbol: string): AutoMarkupState {
 	if (!isAutoMarkupState(parsed, normalized)) {
 		throw new Error(`Auto markup for ${normalized} has an invalid stored shape.`);
 	}
-	return parsed;
+	return {
+		symbol: parsed.symbol,
+		drawings: parsed.drawings,
+		timeframes: parsed.timeframes,
+		computedAt: parsed.computedAt,
+		status: parsed.status,
+		requestId: parsed.requestId,
+	};
 }
 
 export function saveAutoMarkupState(state: AutoMarkupState): void {
@@ -190,17 +202,21 @@ export function removeAutoMarkupState(symbol: string): void {
 function makeLevelDrawing(
 	symbol: string,
 	timeframe: AutoKeyLevelTimeframe,
-	fractal: Fractal
+	fractal: Fractal,
+	tickSize: number
 ): DrawingObject {
 	const isHigh = fractal.type === 'high';
 	return {
 		id: `auto_${timeframe}_${fractal.type}_${fractal.time}`,
 		symbol,
 		source: 'auto',
-		autoMetadata: { levelType: isHigh ? 'FH' : 'FL' },
+		autoMetadata: { levelType: isHigh ? 'FH' : 'FL', tickSize },
 		kind: 'ray',
 		sourceTimeframe: timeframe,
-		start: { time: fractal.time as DrawingObject['start']['time'], price: fractal.price },
+		start: {
+			time: fractal.time as DrawingObject['start']['time'],
+			price: normalizePrice(fractal.price, tickSize),
+		},
 		style: {
 			color: '#f8fafc',
 			lineWidth: timeframe === '1d' ? 3 : 2,
@@ -216,6 +232,7 @@ function makeRaidDrawing(
 	direction: AutoRaidDirection,
 	candleTime: number,
 	price: number,
+	tickSize: number,
 	fractalTime: number,
 	reRaid: boolean
 ): DrawingObject {
@@ -224,16 +241,16 @@ function makeRaidDrawing(
 		id: `auto_${timeframe}_raid_${direction}_${candleTime}`,
 		symbol,
 		source: 'auto',
-		autoMetadata: { levelType: 'Raid', direction, fractalTime, reRaid },
+		autoMetadata: { levelType: 'Raid', direction, fractalTime, reRaid, tickSize },
 		kind: 'segment',
 		sourceTimeframe: timeframe,
-		start: { time: candleTime as DrawingObject['start']['time'], price },
+		start: { time: fractalTime as DrawingObject['start']['time'], price },
 		end: {
 			time: (candleTime + seconds) as DrawingObject['start']['time'],
 			price,
 		},
 		style: {
-			color: '#a16207',
+			color: '#eab308',
 			lineWidth: timeframe === '1d' ? 3 : 2,
 			lineStyle: 'dotted',
 			label: `Raid ${timeframe} A`,
@@ -253,11 +270,31 @@ function getClosedCandles(
 function fractalInsideCorridor(
 	fractal: Fractal,
 	timeframe: AutoKeyLevelTimeframe,
-	corridor?: { low: number; high: number }
+	corridor: { low: number; high: number } | undefined,
+	tickSize: number,
+	forbiddenPrices: ReadonlySet<number>
 ): boolean {
 	if (timeframe !== '4h') return true;
 	if (!corridor) return false;
-	return fractal.price > corridor.low && fractal.price < corridor.high;
+	const normalizedPrice = normalizePrice(fractal.price, tickSize);
+	return (
+		normalizedPrice > corridor.low &&
+		normalizedPrice < corridor.high &&
+		!forbiddenPrices.has(normalizedPrice)
+	);
+}
+
+function normalizePrice(price: number, tickSize: number): number {
+	const precision = Math.max(0, Math.min(12, decimalPlaces(tickSize)));
+	return Number((Math.round(price / tickSize) * tickSize).toFixed(precision));
+}
+
+function decimalPlaces(value: number): number {
+	const text = value.toString().toLowerCase();
+	const [coefficient, exponentText] = text.split('e');
+	const fractionDigits = coefficient?.split('.')[1]?.length ?? 0;
+	const exponent = Number(exponentText ?? 0);
+	return Math.max(0, fractionDigits - exponent);
 }
 
 function pickLevel(
@@ -266,29 +303,32 @@ function pickLevel(
 	timeframe: AutoKeyLevelTimeframe,
 	currentPrice: number,
 	corridor: { low: number; high: number } | undefined,
-	beyondPrice?: number,
-	raidedFractals: ReadonlySet<string> = new Set()
+	tickSize: number,
+	forbiddenPrices: ReadonlySet<number>,
+	raidedFractals: ReadonlySet<string>
 ): Fractal | null {
 	const eligible = fractals.filter((fractal) => {
-		if (fractal.type !== type || !fractalInsideCorridor(fractal, timeframe, corridor)) {
+		if (
+			fractal.type !== type ||
+			!fractalInsideCorridor(
+				fractal,
+				timeframe,
+				corridor,
+				tickSize,
+				forbiddenPrices
+			)
+		) {
 			return false;
 		}
-		if (type === 'high' && fractal.price <= currentPrice) return false;
-		if (type === 'low' && fractal.price >= currentPrice) return false;
+		const normalizedPrice = normalizePrice(fractal.price, tickSize);
+		if (type === 'high' && normalizedPrice <= currentPrice) return false;
+		if (type === 'low' && normalizedPrice >= currentPrice) return false;
 		if (raidedFractals.has(`${fractal.type}_${fractal.time}`)) return false;
-		if (beyondPrice !== undefined) {
-			if (type === 'high' && fractal.price <= beyondPrice) return false;
-			if (type === 'low' && fractal.price >= beyondPrice) return false;
-		}
 		return true;
 	});
-	if (beyondPrice !== undefined) {
-		eligible.sort((a, b) =>
-			type === 'high' ? a.price - b.price : b.price - a.price
-		);
-	} else {
-		eligible.sort((a, b) => b.time - a.time);
-	}
+	eligible.sort((a, b) =>
+		type === 'high' ? a.price - b.price : b.price - a.price
+	);
 	return eligible[0] ?? null;
 }
 
@@ -297,118 +337,186 @@ function calculateTimeframe(
 	timeframe: AutoKeyLevelTimeframe,
 	candles: Awaited<ReturnType<typeof fetchBingxKlines>>,
 	previousDrawings: readonly DrawingObject[],
-	previousMetadata: AutoTimeframeMetadata,
 	currentPrice: number,
-	corridor?: { low: number; high: number }
+	tickSize: number,
+	corridor?: { low: number; high: number },
+	forbiddenPrices: ReadonlySet<number> = new Set()
 ): { drawings: DrawingObject[]; metadata: AutoTimeframeMetadata } {
 	const nowSeconds = Math.floor(Date.now() / 1000);
 	const closedCandles = getClosedCandles(candles, timeframe, nowSeconds);
 	const lastClosedCandleTime = closedCandles[closedCandles.length - 1]?.time ?? null;
+	const firstClosedCandleTime = closedCandles[0]?.time;
 	const fractals = calculateFractals(closedCandles);
-	const currentRays = previousDrawings.filter(
-		(drawing) =>
-			drawing.sourceTimeframe === timeframe &&
-			drawing.kind === 'ray' &&
-			(drawing.autoMetadata?.levelType === 'FH' ||
-				drawing.autoMetadata?.levelType === 'FL')
+	const knownFractals = new Set(
+		fractals.map((fractal) => `${fractal.type}_${fractal.time}`)
 	);
-	const breakouts: Array<{
-		direction: AutoRaidDirection;
-		time: number;
-		price: number;
-		fractalTime: number;
-	}> = [];
-
-	if (previousMetadata.lastClosedCandleTime !== null) {
-		for (const ray of currentRays) {
-			const levelType = ray.autoMetadata?.levelType;
-			const direction: AutoRaidDirection | null =
-				levelType === 'FH' ? 'high' : levelType === 'FL' ? 'low' : null;
-			if (!direction) continue;
-			const lastClosedCandleTime = previousMetadata.lastClosedCandleTime;
-			const breakout = closedCandles.find(
-				(candle) =>
-					lastClosedCandleTime !== null &&
-					candle.time > lastClosedCandleTime &&
-					(direction === 'high'
-						? candle.high > ray.start.price
-						: candle.low < ray.start.price)
-			);
-			if (breakout) {
-				breakouts.push({
-					direction,
-					time: breakout.time,
-					price: ray.start.price,
-					fractalTime: Number(ray.start.time),
-				});
-			}
+	for (const previousRay of previousDrawings) {
+		const type =
+			previousRay.autoMetadata?.levelType === 'FH'
+				? 'high'
+				: previousRay.autoMetadata?.levelType === 'FL'
+					? 'low'
+					: null;
+		const anchorTime = Number(previousRay.start.time);
+		if (
+			previousRay.sourceTimeframe !== timeframe ||
+			previousRay.kind !== 'ray' ||
+			type === null ||
+			firstClosedCandleTime === undefined ||
+			anchorTime >= firstClosedCandleTime
+		) {
+			continue;
 		}
+		const key = `${type}_${anchorTime}`;
+		if (knownFractals.has(key)) continue;
+		fractals.push({ time: anchorTime, type, price: previousRay.start.price });
+		knownFractals.add(key);
+	}
+	fractals.sort((a, b) => a.time - b.time);
+
+	const retainedRaids = previousDrawings
+		.filter(
+			(
+				drawing
+			): drawing is DrawingObject & {
+				autoMetadata: {
+					levelType: 'Raid';
+					direction: AutoRaidDirection;
+					fractalTime: number;
+				};
+			} =>
+				drawing.sourceTimeframe === timeframe &&
+				drawing.kind === 'segment' &&
+				drawing.autoMetadata?.levelType === 'Raid' &&
+				(drawing.autoMetadata.direction === 'high' ||
+					drawing.autoMetadata.direction === 'low') &&
+				typeof drawing.autoMetadata.fractalTime === 'number' &&
+				firstClosedCandleTime !== undefined &&
+				drawing.autoMetadata.fractalTime < firstClosedCandleTime
+		)
+		.sort(
+			(a, b) =>
+				Number(a.end?.time ?? a.start.time) -
+				Number(b.end?.time ?? b.start.time)
+		)
+		.map((drawing) => ({
+			...drawing,
+			start: {
+				...drawing.start,
+				time: drawing.autoMetadata?.fractalTime as DrawingObject['start']['time'],
+				price: normalizePrice(drawing.start.price, tickSize),
+			},
+			autoMetadata: { ...drawing.autoMetadata, tickSize },
+			style: {
+				...drawing.style,
+				color: '#eab308',
+				lineWidth: timeframe === '1d' ? 3 : 2,
+				lineStyle: 'dotted' as const,
+				label: `Raid ${timeframe} A`,
+			},
+		}));
+	const raids: DrawingObject[] = [...retainedRaids];
+	const latestRetainedRaid = retainedRaids[retainedRaids.length - 1];
+	let activeRaidDirection =
+		latestRetainedRaid?.autoMetadata?.direction ?? null;
+	let lastRaidBreakTime =
+		latestRetainedRaid?.end === undefined
+			? null
+			: Number(latestRetainedRaid.end.time) - TIMEFRAME_SECONDS[timeframe];
+	const levelBreaks = new Map<
+		number,
+		Array<{ direction: AutoRaidDirection; fractal: Fractal; price: number }>
+	>();
+	const raidedFractals = new Set<string>(
+		retainedRaids.flatMap((drawing) => {
+			const direction = drawing.autoMetadata?.direction;
+			const fractalTime = drawing.autoMetadata?.fractalTime;
+			return direction === undefined || fractalTime === undefined
+				? []
+				: [`${direction}_${fractalTime}`];
+		})
+	);
+	for (const fractal of fractals) {
+		const direction: AutoRaidDirection =
+			fractal.type === 'high' ? 'high' : 'low';
+		if (!fractalInsideCorridor(fractal, timeframe, corridor, tickSize, forbiddenPrices)) {
+			continue;
+		}
+		const price = normalizePrice(fractal.price, tickSize);
+		const breakout = closedCandles.find(
+			(candle) =>
+				candle.time > fractal.time &&
+				(direction === 'high'
+					? candle.high >= price + tickSize
+					: candle.low <= price - tickSize)
+		);
+		if (!breakout) continue;
+		const entries = levelBreaks.get(breakout.time) ?? [];
+		entries.push({ direction, fractal, price });
+		levelBreaks.set(breakout.time, entries);
+		raidedFractals.add(`${fractal.type}_${fractal.time}`);
 	}
 
-	const hasOppositeBreakouts =
-		new Set(breakouts.map((breakout) => breakout.direction)).size > 1;
-	const nextLastRaidDirection = hasOppositeBreakouts
-		? null
-		: breakouts[0]
-			? breakouts[0].direction
-			: previousMetadata.lastRaidDirection;
-	const raidDrawings = previousDrawings.filter(
-		(drawing) =>
-			drawing.sourceTimeframe === timeframe &&
-			drawing.kind === 'segment' &&
-			drawing.autoMetadata?.levelType === 'Raid'
-	);
-	const newRaids = breakouts.map((breakout) =>
-		makeRaidDrawing(
-			symbol,
-			timeframe,
-			breakout.direction,
-			breakout.time,
-			breakout.price,
-			breakout.fractalTime,
-			!hasOppositeBreakouts &&
-				previousMetadata.lastRaidDirection === breakout.direction
-		)
-	);
-	const raidedFractals = new Set<string>([
-		...raidDrawings.flatMap((drawing) =>
-			drawing.autoMetadata?.fractalTime === undefined ||
-			drawing.autoMetadata.direction === undefined
-				? []
-				: [`${drawing.autoMetadata.direction}_${drawing.autoMetadata.fractalTime}`]
-		),
-		...breakouts.map((breakout) => `${breakout.direction}_${breakout.fractalTime}`),
-	]);
+	for (const [breakTime, breaks] of [...levelBreaks].sort(([a], [b]) => a - b)) {
+		const leftmostBreak = breaks.reduce((leftmost, candidate) =>
+			candidate.fractal.time < leftmost.fractal.time ? candidate : leftmost
+		);
+		const containsOppositeDirections =
+			new Set(breaks.map((entry) => entry.direction)).size > 1;
+		const direction = leftmostBreak.direction;
+		const isReRaid =
+			!containsOppositeDirections &&
+			activeRaidDirection === direction &&
+			lastRaidBreakTime !== null &&
+			leftmostBreak.fractal.time > lastRaidBreakTime;
+		if (!isReRaid) {
+			raids.length = 0;
+		}
+		raids.push(
+			makeRaidDrawing(
+				symbol,
+				timeframe,
+				direction,
+				breakTime,
+				leftmostBreak.price,
+				tickSize,
+				leftmostBreak.fractal.time,
+				isReRaid
+			)
+		);
+		activeRaidDirection = direction;
+		lastRaidBreakTime = breakTime;
+	}
 
-	const highBreakout = breakouts.find((breakout) => breakout.direction === 'high');
-	const lowBreakout = breakouts.find((breakout) => breakout.direction === 'low');
+	const normalizedCurrentPrice = normalizePrice(currentPrice, tickSize);
 	const high = pickLevel(
 		fractals,
 		'high',
 		timeframe,
-		currentPrice,
+		normalizedCurrentPrice,
 		corridor,
-		highBreakout?.price,
+		tickSize,
+		forbiddenPrices,
 		raidedFractals
 	);
 	const low = pickLevel(
 		fractals,
 		'low',
 		timeframe,
-		currentPrice,
+		normalizedCurrentPrice,
 		corridor,
-		lowBreakout?.price,
+		tickSize,
+		forbiddenPrices,
 		raidedFractals
 	);
 
 	return {
 		drawings: [
-			...raidDrawings.slice(-MAX_RAID_SEGMENTS_PER_TIMEFRAME + newRaids.length),
-			...newRaids,
-			...(high ? [makeLevelDrawing(symbol, timeframe, high)] : []),
-			...(low ? [makeLevelDrawing(symbol, timeframe, low)] : []),
+			...raids,
+			...(high ? [makeLevelDrawing(symbol, timeframe, high, tickSize)] : []),
+			...(low ? [makeLevelDrawing(symbol, timeframe, low, tickSize)] : []),
 		],
-		metadata: { lastClosedCandleTime, lastRaidDirection: nextLastRaidDirection },
+		metadata: { lastClosedCandleTime },
 	};
 }
 
@@ -416,18 +524,27 @@ export async function calculateAutoKeyLevels(
 	state: AutoMarkupState,
 	signal: AbortSignal
 ): Promise<AutoKeyLevelsResult> {
-	const [dailyCandles, fourHourCandles] = await Promise.all(
-		TIMEFRAMES.map((timeframe) =>
-			fetchBingxKlines({
-				symbol: state.symbol,
-				interval: timeframe as Timeframe,
-				limit: 500,
-				signal,
-			})
-		)
-	);
+	const [dailyCandles, fourHourCandles, contracts] = await Promise.all([
+		fetchBingxKlines({
+			symbol: state.symbol,
+			interval: '1d',
+			limit: 500,
+			signal,
+		}),
+		fetchBingxKlines({
+			symbol: state.symbol,
+			interval: '4h',
+			limit: 500,
+			signal,
+		}),
+		fetchBingxContracts([state.symbol], signal),
+	]);
 	if (signal.aborted) throw new DOMException('Auto calculation was cancelled.', 'AbortError');
 
+	const tickSize = contracts[0]?.tickSize;
+	if (tickSize === null || tickSize === undefined || tickSize <= 0) {
+		throw new Error(`BingX did not provide a valid price tick for ${state.symbol}.`);
+	}
 	const currentPrice =
 		fourHourCandles[fourHourCandles.length - 1]?.close ??
 		dailyCandles[dailyCandles.length - 1]?.close;
@@ -440,8 +557,8 @@ export async function calculateAutoKeyLevels(
 		'1d',
 		dailyCandles,
 		state.drawings,
-		state.timeframes['1d'],
-		currentPrice
+		currentPrice,
+		tickSize
 	);
 	const dailyHigh = daily.drawings.find(
 		(drawing) => drawing.autoMetadata?.levelType === 'FH' && drawing.kind === 'ray'
@@ -451,29 +568,30 @@ export async function calculateAutoKeyLevels(
 	)?.start.price;
 	const corridor =
 		dailyHigh !== undefined && dailyLow !== undefined && dailyLow < dailyHigh
-			? { low: dailyLow, high: dailyHigh }
+			? {
+					low: normalizePrice(dailyLow, tickSize),
+					high: normalizePrice(dailyHigh, tickSize),
+				}
 			: undefined;
+	const forbiddenPrices = new Set(
+			[dailyHigh, dailyLow]
+				.filter((price): price is number => price !== undefined)
+				.map((price) => normalizePrice(price, tickSize))
+	);
 
 	const fourHour = calculateTimeframe(
-		state.symbol,
-		'4h',
-		fourHourCandles,
-		state.drawings,
-		state.timeframes['4h'],
-		currentPrice,
-		corridor
-	);
-	const dailyDrawings = daily.drawings;
-	const fourHourDrawings = fourHour.drawings.filter(
-		(drawing) =>
-			drawing.kind !== 'ray' ||
-			(drawing.autoMetadata?.levelType !== 'FH' &&
-				drawing.autoMetadata?.levelType !== 'FL') ||
-			(drawing.start.price !== dailyHigh && drawing.start.price !== dailyLow)
+			state.symbol,
+			'4h',
+			fourHourCandles,
+			state.drawings,
+			currentPrice,
+			tickSize,
+			corridor,
+			forbiddenPrices
 	);
 
 	return {
-		drawings: [...dailyDrawings, ...fourHourDrawings],
+			drawings: [...daily.drawings, ...fourHour.drawings],
 		timeframes: { '1d': daily.metadata, '4h': fourHour.metadata },
 		computedAt: Date.now(),
 	};
