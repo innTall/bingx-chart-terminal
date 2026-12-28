@@ -33,6 +33,7 @@ import {
 	timeToCoordinate,
 } from '../utils/chartCoordinates';
 import {
+	calculateWeightedRiskReward,
 	findFocusedDrawingId,
 	projectDrawings,
 	type ProjectedDrawing,
@@ -250,10 +251,14 @@ function formatPositionLevelLabel(label: 'TP' | 'TP1' | 'SL', price: number, ent
 	return `${label} ${formatPositionPrice(price)} (${sign}${percentage.toFixed(1)}%)`;
 }
 
-function formatPositionEntryLabel(entry: number, target: number, stop: number): string {
-	const risk = Math.abs(stop - entry);
-	const reward = Math.abs(target - entry);
-	const ratio = risk > 0 ? (reward / risk).toFixed(1) : '—';
+function formatPositionEntryLabel(
+	entry: number,
+	tp1: number,
+	target: number,
+	stop: number
+): string {
+	const weightedRiskReward = calculateWeightedRiskReward(entry, tp1, target, stop);
+	const ratio = weightedRiskReward === null ? '—' : weightedRiskReward.toFixed(1);
 	return `Entry ${formatPositionPrice(entry)} ${ratio}`;
 }
 
@@ -1129,7 +1134,7 @@ onBeforeUnmount(() => {
 					:right="shape.right" :y-entry="shape.yEntry" :y-tp1="shape.yTp1"
 					:y-target="shape.yTarget" :y-stop="shape.yStop"
 					:y-top="shape.yTop" :y-bottom="shape.yBottom"
-					:entry-label="formatPositionEntryLabel(shape.entryPrice, shape.targetPrice, shape.stopPrice)"
+					:entry-label="formatPositionEntryLabel(shape.entryPrice, shape.item.tp1Price ?? (shape.entryPrice + shape.targetPrice) / 2, shape.targetPrice, shape.stopPrice)"
 					:tp1-label="formatPositionLevelLabel('TP1', shape.item.tp1Price ?? (shape.entryPrice + shape.targetPrice) / 2, shape.entryPrice)"
 					:target-label="formatPositionLevelLabel('TP', shape.targetPrice, shape.entryPrice)"
 					:stop-label="formatPositionLevelLabel('SL', shape.stopPrice, shape.entryPrice)"

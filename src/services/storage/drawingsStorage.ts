@@ -199,6 +199,25 @@ export function loadDrawingsForSymbol(symbol: string): DrawingObject[] {
 	}
 }
 
+export function loadAllBuySellDrawings(): DrawingObject[] {
+	try {
+		const setups: DrawingObject[] = [];
+		for (let index = 0; index < window.localStorage.length; index += 1) {
+			const key = window.localStorage.key(index);
+			if (!key?.startsWith(LS_PREFIX)) continue;
+			const symbol = key.slice(LS_PREFIX.length);
+			setups.push(
+				...loadDrawingsForSymbol(symbol).filter(
+					(drawing) => drawing.kind === 'buy_sell'
+				)
+			);
+		}
+		return setups;
+	} catch {
+		return [];
+	}
+}
+
 export function loadTrendDrawingsForSymbol(symbol: string): DrawingObject[] {
 	try {
 		const normalized = normalizeBingxPerpetualSymbol(symbol);

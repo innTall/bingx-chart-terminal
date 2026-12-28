@@ -47,6 +47,7 @@ import {
 import { playAlertSound } from '../utils/alertSound';
 import {
 	clearDrawingsForSymbol,
+	loadAllBuySellDrawings,
 	loadDrawingsForSymbol,
 	loadTrendDrawingsForSymbol,
 	migrateDrawingStorageSymbols,
@@ -90,6 +91,11 @@ function loadGlobalAutoEnabled(): boolean {
 	}
 }
 
+function handleBuySellSetupNavigation(symbol: string, timeframe: Timeframe) {
+	activeSymbol.value = symbol;
+	activeTimeframe.value = timeframe;
+}
+
 const autoEnabled = ref<boolean>(loadGlobalAutoEnabled());
 
 function readAutoState(symbol: string): AutoMarkupState {
@@ -121,6 +127,8 @@ const presets = ref<DrawingPreset[]>(loadDrawingPresets());
 const activePreset = ref<DrawingPreset | null>(null);
 
 const manualDrawings = ref<DrawingObject[]>([]);
+const buySellSetups = ref<DrawingObject[]>([]);
+const triggeredBuySellIds = ref<string[]>([]);
 const chartDrawings = computed(() => [
 	...manualDrawings.value,
 	...autoState.value.drawings,
@@ -159,6 +167,15 @@ let pricesTimerId: number | null = null;
 let alertPricesTimerId: number | null = null;
 let alertPricePolling = false;
 const previousAlertPrices = new Map<string, number>();
+const previousBuySellPrices = new Map<string, number>();
+
+function refreshBuySellSetups() {
+	buySellSetups.value = loadAllBuySellDrawings();
+	const setupIds = new Set(buySellSetups.value.map((setup) => setup.id));
+	triggeredBuySellIds.value = triggeredBuySellIds.value.filter((id) =>
+		setupIds.has(id)
+	);
+}
 
 function handleToggleFractals() {
 	fractalsVisible.value = !fractalsVisible.value;
@@ -168,6 +185,28 @@ function handleToggleFractals() {
 function applySymbolPrice(symbol: string, price: number) {
 	const normalized = normalizeBingxPerpetualSymbol(symbol);
 	if (!normalized) return;
+	const previousPrice =
+		previousBuySellPrices.get(normalized) ??
+		symbols.value.find((item) => item.symbol === normalized)?.price;
+	if (
+		previousPrice !== null &&
+		previousPrice !== undefined &&
+		Number.isFinite(previousPrice) &&
+		Number.isFinite(price)
+	) {
+		const crossedSetupIds = buySellSetups.value
+			.filter(
+				(setup) =>
+					setup.kind === 'buy_sell' &&
+					setup.symbol === normalized &&
+					(previousPrice - setup.start.price) * (price - setup.start.price) <= 0
+			)
+			.map((setup) => setup.id);
+		triggeredBuySellIds.value = [
+			...new Set([...triggeredBuySellIds.value, ...crossedSetupIds]),
+		];
+	}
+	if (Number.isFinite(price)) previousBuySellPrices.set(normalized, price);
 	symbols.value = symbols.value.map((item) =>
 		item.symbol === normalized ? { ...item, price } : item
 	);
@@ -198,6 +237,7 @@ function loadDrawings(symbol: string) {
 		...loadDrawingsForSymbol(symbol).filter((item) => item.kind !== 'trend'),
 		...loadTrendDrawingsForSymbol(symbol),
 	];
+	refreshBuySellSetups();
 }
 
 function handleDrawingsUpdate(nextItems: DrawingObject[]) {
@@ -211,11 +251,13 @@ function handleDrawingsUpdate(nextItems: DrawingObject[]) {
 	manualDrawings.value = [...manualItems, ...trendItems];
 	saveDrawingsForSymbol(symbolKey, manualItems);
 	saveTrendDrawingsForSymbol(symbolKey, trendItems);
+	refreshBuySellSetups();
 }
 
 function handleClearDrawings() {
 	clearDrawingsForSymbol(activeSymbol.value);
 	manualDrawings.value = [];
+	refreshBuySellSetups();
 	activeTool.value = 'none';
 	activePreset.value = null;
 	chartStageRef.value?.clearDrawingSelection();
@@ -554,17 +596,23 @@ async function refreshWatchlistPrices() {
 			.map((item) => item.symbol)
 			.filter((sym) => sym !== activeSymbol.value);
 
-		const targets =
+		const watchlistTargets =
 			inactiveSymbols.length > 0 ? inactiveSymbols : symbols.value.map((s) => s.symbol);
+		const targets = [
+			...new Set([
+				...watchlistTargets,
+				...buySellSetups.value
+					.map((setup) => setup.symbol)
+					.filter((symbol) => symbol !== activeSymbol.value),
+			]),
+		];
 		const pricesMap = await fetchBingxPrices(targets);
 
 		if (Object.keys(pricesMap).length === 0) return;
 
-		symbols.value = symbols.value.map((item) => {
-			if (item.symbol === activeSymbol.value) return item;
-			const nextPrice = pricesMap[item.symbol];
-			return nextPrice !== undefined ? { ...item, price: nextPrice } : item;
-		});
+		for (const [symbol, price] of Object.entries(pricesMap)) {
+			if (symbol !== activeSymbol.value) applySymbolPrice(symbol, price);
+		}
 	} catch {
 		// Фоновое обновление цен не блокирует основной интерфейс
 	}
@@ -797,7 +845,8 @@ onBeforeUnmount(() => {
 					@remove-symbol="removeWatchlistSymbol" />
 		</main>
 
-		<BottomFooter />
+		<BottomFooter :setups="buySellSetups" :triggered-setup-ids="triggeredBuySellIds"
+			@navigate="handleBuySellSetupNavigation" />
 
 		<AlertTriggeredModal :events="triggeredAlerts" @dismiss="deleteAlertById" />
 	</div>

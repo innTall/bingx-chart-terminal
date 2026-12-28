@@ -2,6 +2,20 @@ import type { DrawingObject, PriceTimePoint } from '../types/drawings';
 
 const BUY_SELL_WIDTH_PX = 132;
 
+export function calculateWeightedRiskReward(
+	entryPrice: number,
+	tp1Price: number,
+	targetPrice: number,
+	stopPrice: number
+): number | null {
+	const slPct = (Math.abs(entryPrice - stopPrice) / Math.abs(entryPrice)) * 100;
+	if (!Number.isFinite(slPct) || slPct <= 0) return null;
+	const tp1Pct = (Math.abs(tp1Price - entryPrice) / Math.abs(entryPrice)) * 100;
+	const tpPct = (Math.abs(targetPrice - entryPrice) / Math.abs(entryPrice)) * 100;
+	if (!Number.isFinite(tp1Pct) || !Number.isFinite(tpPct)) return null;
+	return (0.5 * tp1Pct + 0.5 * tpPct) / slPct;
+}
+
 export type ProjectedDrawing =
 	| {
 			item: DrawingObject;
