@@ -34,6 +34,7 @@ export interface MagnetOptions {
 	yToPrice: (y: number) => number | null;
 	timeToX: (time: UTCTimestamp) => number | null;
 	xToTime: (x: number) => UTCTimestamp | null;
+	anchorKinds?: readonly MagnetAnchorKind[];
 	pixelRadius?: number;
 	horizontalSnapPx?: number;
 }
@@ -105,11 +106,15 @@ export function resolveMagnetState(
 	if (!Number.isFinite(radius) || radius < 0) {
 		return { point: fallbackPoint, snapped: false, target: null };
 	}
-	const candidates: ReadonlyArray<{ kind: MagnetAnchorKind; price: number }> = [
+	const availableCandidates: ReadonlyArray<{ kind: MagnetAnchorKind; price: number }> = [
 		{ kind: 'high', price: candle.high },
 		{ kind: 'low', price: candle.low },
 		{ kind: 'close', price: candle.close },
 	];
+	const anchorKinds = opts.anchorKinds;
+	const candidates = anchorKinds
+		? availableCandidates.filter((candidate) => anchorKinds.includes(candidate.kind))
+		: availableCandidates;
 
 	let bestTarget: MagnetSnapTarget | null = null;
 	let bestDy = Number.POSITIVE_INFINITY;

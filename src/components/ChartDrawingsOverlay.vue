@@ -22,6 +22,7 @@ import type { Candle } from '../types/market';
 import {
 	MAGNET_CONFIG,
 	resolveMagnetState,
+	type MagnetAnchorKind,
 	type MagnetSnapTarget,
 } from '../utils/magnet';
 import {
@@ -38,7 +39,6 @@ import {
 } from '../utils/drawingGeometry';
 import { updateDrawingForDrag, type DragMode } from '../utils/drawingDrag';
 import { formatCompactPrice } from '../utils/priceFormatting';
-import { calculateFractals, type Fractal } from '../utils/fractals';
 
 const props = defineProps<{
 	chart: IChartApi | null;
@@ -64,7 +64,7 @@ const renderTick = ref<number>(0);
 const magnetTarget = ref<MagnetSnapTarget | null>(null);
 const focusedId = ref<string | null>(null);
 const buySellResizeGuideY = ref<number | null>(null);
-const pendingTrendStart = ref<Fractal | null>(null);
+const pendingTrendStart = ref<PriceTimePoint | null>(null);
 const pendingFiboStart = ref<{
 	point: PriceTimePoint;
 	direction: FiboDirection;
@@ -311,7 +311,11 @@ function pickRawPoint(event: PointerEvent): PriceTimePoint | null {
 	return null;
 }
 
-function pickPoint(event: PointerEvent, useMagnet: boolean): PriceTimePoint | null {
+function pickPoint(
+	event: PointerEvent,
+	useMagnet: boolean,
+	anchorKinds?: readonly MagnetAnchorKind[]
+): PriceTimePoint | null {
 	if (!useMagnet || !props.magnetEnabled) {
 		clearMagnetTarget();
 		return pickRawPoint(event);
@@ -327,6 +331,7 @@ function pickPoint(event: PointerEvent, useMagnet: boolean): PriceTimePoint | nu
 		yToPrice,
 		timeToX,
 		xToTime,
+		anchorKinds,
 	});
 
 	if (resolved) {
@@ -336,27 +341,6 @@ function pickPoint(event: PointerEvent, useMagnet: boolean): PriceTimePoint | nu
 
 	clearMagnetTarget();
 	return pickRawPoint(event);
-}
-
-function pickFractal(event: PointerEvent, requiredType?: 'high' | 'low'): Fractal | null {
-	const coords = getLocalCoords(event);
-	if (!coords) return null;
-	let best: Fractal | null = null;
-	let bestDistance = 24;
-	for (const fractal of calculateFractals(props.candles)) {
-		if (requiredType && fractal.type !== requiredType) continue;
-		const x = timeToCoordinate(props.chart, fractal.time);
-		const y = priceToY(fractal.price);
-		if (x === null || y === null) continue;
-		const dx = Math.abs(coords.x - x);
-		const dy = Math.abs(coords.y - y);
-		const distance = Math.sqrt(dx * dx + dy * dy);
-		if (distance < bestDistance) {
-			bestDistance = distance;
-			best = fractal;
-		}
-	}
-	return best;
 }
 
 function buildInitialStyle(kind: DrawingKind): DrawingObject['style'] {
@@ -393,7 +377,11 @@ function handleOverlayPointerDown(event: PointerEvent) {
 
 	const isPositionTool =
 		props.activeTool === 'position-buy' || props.activeTool === 'position-sell';
-	const point = pickPoint(event, !isPositionTool);
+	const point = pickPoint(
+		event,
+		!isPositionTool,
+		props.activeTool === 'trend' ? ['high', 'low'] : undefined
+	);
 	if (!point) return;
 
 	if (isPositionTool) {
@@ -433,36 +421,32 @@ function handleOverlayPointerDown(event: PointerEvent) {
 
 	if (props.activeTool === 'trend') {
 		if (!pendingTrendStart.value) {
-			const fractal = pickFractal(event);
-			if (!fractal) return;
-			pendingTrendStart.value = fractal;
+			pendingTrendStart.value = point;
 			return;
 		}
 
 		const first = pendingTrendStart.value;
-		const requiredType = first.type === 'high' ? 'low' : 'high';
-		const second = pickFractal(event, requiredType);
+		const second = point;
 		pendingTrendStart.value = null;
-		if (!second) return;
 		if (manualDrawingCount() >= 20) return;
 
-		const start = { time: first.time as UTCTimestamp, price: first.price };
-		const end = { time: second.time as UTCTimestamp, price: second.price };
-		const leftIsLow = Number(start.time) < Number(end.time)
-			? first.type === 'low'
-			: second.type === 'low';
+		const start = first;
+		const end = second;
+		const leftIsLower = Number(start.time) < Number(end.time)
+			? start.price < end.price
+			: end.price < start.price;
 		const id = `trend_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 		const nextItem: DrawingObject = {
 			id,
 			symbol: props.symbol,
 			kind: 'trend',
-			direction: leftIsLow ? 'up' : 'down',
+			direction: leftIsLower ? 'up' : 'down',
 			start,
 			end,
 			sourceTimeframe: props.timeframe,
 			style: {
 				...DEFAULT_DRAWING_STYLE,
-				color: leftIsLow ? '#22c55e' : '#f43f5e',
+				color: leftIsLower ? '#22c55e' : '#f43f5e',
 				label: 'Trend',
 			},
 		};
@@ -726,7 +710,8 @@ function handlePointerMove(event: PointerEvent) {
 			focusedId.value = null;
 			pickPoint(
 				event,
-				props.activeTool !== 'position-buy' && props.activeTool !== 'position-sell'
+				props.activeTool !== 'position-buy' && props.activeTool !== 'position-sell',
+				props.activeTool === 'trend' ? ['high', 'low'] : undefined
 			);
 		} else {
 			clearMagnetTarget();
@@ -758,8 +743,7 @@ function handlePointerMove(event: PointerEvent) {
 	}
 
 	if (dragState.type === 'resize-trend-start' || dragState.type === 'resize-trend-end') {
-		clearMagnetTarget();
-		const point = pickPoint(event, false);
+		const point = pickPoint(event, true, ['high', 'low']);
 		if (!point) return;
 		applyDragUpdate(point);
 		return;
@@ -844,8 +828,19 @@ function applyDragUpdate(point: PriceTimePoint, snappedPrice?: number) {
 function handlePointerUp(event: PointerEvent) {
 	const mode = dragState;
 	if (event.type === 'pointerup' && dragDidMove) {
-		const usesMagnet = mode.type === 'move-ray' || mode.type === 'draft-rect' || mode.type === 'resize-rect-end';
-		const point = pickPoint(event, usesMagnet);
+		const usesMagnet =
+			mode.type === 'move-ray' ||
+			mode.type === 'draft-rect' ||
+			mode.type === 'resize-rect-end' ||
+			mode.type === 'resize-trend-start' ||
+			mode.type === 'resize-trend-end';
+		const point = pickPoint(
+			event,
+			usesMagnet,
+			mode.type === 'resize-trend-start' || mode.type === 'resize-trend-end'
+				? ['high', 'low']
+				: undefined
+		);
 		if (point) {
 			applyDragUpdate(
 				point,
