@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { Trash2 } from 'lucide-vue-next';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
+import type { UTCTimestamp } from 'lightweight-charts';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { PriceAlert } from '../types/alerts';
+import type { Candle } from '../types/market';
+import { calculateFractals } from '../utils/fractals';
 import {
 	coordinateToChartTime,
 	coordinateToPrice,
@@ -18,6 +21,7 @@ const props = defineProps<{
 	chart: IChartApi | null;
 	series: ISeriesApi<'Candlestick'> | null;
 	symbol: string;
+	candles: readonly Candle[];
 	alerts: readonly PriceAlert[];
 	alertPlacing: boolean;
 }>();
@@ -62,6 +66,25 @@ function getLocalCoords(event: PointerEvent): { x: number; y: number } | null {
 	};
 }
 
+function findNearestFractalPrice(coords: { x: number; y: number }): number | null {
+	if (!props.chart) return null;
+	let bestPrice: number | null = null;
+	let bestDistance = 8;
+	for (const fractal of calculateFractals(props.candles)) {
+		const x = props.chart.timeScale().timeToCoordinate(fractal.time as UTCTimestamp);
+		const y = priceToY(fractal.price);
+		if (x === null || y === null) continue;
+		const dx = coords.x - x;
+		const dy = coords.y - y;
+		const distance = Math.sqrt(dx * dx + dy * dy);
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			bestPrice = fractal.price;
+		}
+	}
+	return bestPrice;
+}
+
 function syncChartCrosshair(event: PointerEvent) {
 	if (!props.chart || !props.series) return;
 	if (draggingAlertId !== null || props.alertPlacing) return;
@@ -73,7 +96,8 @@ function syncChartCrosshair(event: PointerEvent) {
 	const chartTime = coordinateToChartTime(props.chart, coords.x);
 	if (rawPrice === null || chartTime === null) return;
 
-	props.chart.setCrosshairPosition(rawPrice, chartTime, props.series);
+	const snappedPrice = props.alertPlacing ? findNearestFractalPrice(coords) : null;
+	props.chart.setCrosshairPosition(snappedPrice ?? rawPrice, chartTime, props.series);
 }
 
 function clearChartCrosshair() {
@@ -87,8 +111,9 @@ function handleSvgPointerDown(event: PointerEvent) {
 	const coords = getLocalCoords(event);
 	if (!coords) return;
 
-	const price = yToPrice(coords.y);
-	if (price === null) return;
+	const rawPrice = yToPrice(coords.y);
+	if (rawPrice === null) return;
+	const price = findNearestFractalPrice(coords) ?? rawPrice;
 
 	emit('create-alert', price);
 	emit('clear-alert-placing');

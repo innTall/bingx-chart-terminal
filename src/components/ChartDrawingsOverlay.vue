@@ -94,7 +94,8 @@ const selectedDrawing = computed(
 
 function canEditDrawing(drawing: DrawingObject): boolean {
 	if (drawing.source === 'auto') return false;
-	if (drawing.kind === 'buy_sell' || drawing.kind === 'trend') {
+	if (drawing.kind === 'trend') return true;
+	if (drawing.kind === 'buy_sell') {
 		return drawing.sourceTimeframe === props.timeframe;
 	}
 	if (!drawing.sourceTimeframe) return true;
@@ -757,16 +758,10 @@ function handlePointerMove(event: PointerEvent) {
 	}
 
 	if (dragState.type === 'resize-trend-start' || dragState.type === 'resize-trend-end') {
-		const dragId = 'id' in dragState ? dragState.id : '';
-		const item = props.drawings.find((drawing) => drawing.id === dragId);
-		if (!item?.end) return;
-		const other = dragState.type === 'resize-trend-start' ? item.end : item.start;
-		const otherFractal = calculateFractals(props.candles).find((fractal) =>
-			fractal.time === Number(other.time) && fractal.price === other.price
-		);
-		const requiredType = otherFractal?.type === 'high' ? 'low' : 'high';
-		const fractal = pickFractal(event, requiredType);
-		if (fractal) applyDragUpdate({ time: fractal.time as UTCTimestamp, price: fractal.price });
+		clearMagnetTarget();
+		const point = pickPoint(event, false);
+		if (!point) return;
+		applyDragUpdate(point);
 		return;
 	}
 

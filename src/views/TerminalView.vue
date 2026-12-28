@@ -48,8 +48,10 @@ import { playAlertSound } from '../utils/alertSound';
 import {
 	clearDrawingsForSymbol,
 	loadDrawingsForSymbol,
+	loadTrendDrawingsForSymbol,
 	migrateDrawingStorageSymbols,
 	saveDrawingsForSymbol,
+	saveTrendDrawingsForSymbol,
 } from '../services/storage/drawingsStorage';
 import {
 	deleteDrawingPreset,
@@ -192,13 +194,23 @@ function removeWatchlistSymbol(symbol: string) {
 }
 
 function loadDrawings(symbol: string) {
-	manualDrawings.value = loadDrawingsForSymbol(symbol);
+	manualDrawings.value = [
+		...loadDrawingsForSymbol(symbol).filter((item) => item.kind !== 'trend'),
+		...loadTrendDrawingsForSymbol(symbol),
+	];
 }
 
 function handleDrawingsUpdate(nextItems: DrawingObject[]) {
 	const symbolKey = activeSymbol.value;
-	manualDrawings.value = nextItems.filter((item) => item.source !== 'auto');
-	saveDrawingsForSymbol(symbolKey, manualDrawings.value);
+	const manualItems = nextItems.filter(
+		(item) => item.source !== 'auto' && item.kind !== 'trend'
+	);
+	const trendItems = nextItems.filter(
+		(item) => item.source !== 'auto' && item.kind === 'trend'
+	);
+	manualDrawings.value = [...manualItems, ...trendItems];
+	saveDrawingsForSymbol(symbolKey, manualItems);
+	saveTrendDrawingsForSymbol(symbolKey, trendItems);
 }
 
 function handleClearDrawings() {

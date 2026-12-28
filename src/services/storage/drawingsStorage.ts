@@ -5,6 +5,7 @@ import {
 } from '../../config/watchlist';
 
 const LS_PREFIX = 'rm_chart:drawings:v1:';
+const SESSION_TREND_PREFIX = 'rm_chart:trend:v1:';
 const MAX_OBJECTS_PER_SYMBOL = 20;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -169,6 +170,42 @@ export function loadDrawingsForSymbol(symbol: string): DrawingObject[] {
 	}
 }
 
+export function loadTrendDrawingsForSymbol(symbol: string): DrawingObject[] {
+	try {
+		const normalized = normalizeBingxPerpetualSymbol(symbol);
+		if (!normalized) return [];
+		const raw = window.sessionStorage.getItem(`${SESSION_TREND_PREFIX}${normalized}`);
+		if (!raw) return [];
+		return normalizeDrawings(JSON.parse(raw) as unknown)
+			.filter((item) => item.kind === 'trend')
+			.slice(0, MAX_OBJECTS_PER_SYMBOL);
+	} catch {
+		return [];
+	}
+}
+
+export function saveTrendDrawingsForSymbol(symbol: string, items: readonly DrawingObject[]): void {
+	try {
+		const normalized = normalizeBingxPerpetualSymbol(symbol);
+		if (!normalized) return;
+		const bounded = normalizeDrawings(items)
+			.filter((item) => item.kind === 'trend')
+			.slice(0, MAX_OBJECTS_PER_SYMBOL);
+		window.sessionStorage.setItem(`${SESSION_TREND_PREFIX}${normalized}`, JSON.stringify(bounded));
+	} catch {
+		// Keep the terminal usable when sessionStorage is unavailable.
+	}
+}
+
+export function clearTrendDrawingsForSymbol(symbol: string): void {
+	try {
+		const normalized = normalizeBingxPerpetualSymbol(symbol);
+		if (normalized) window.sessionStorage.removeItem(`${SESSION_TREND_PREFIX}${normalized}`);
+	} catch {
+		// Keep the terminal usable when sessionStorage is unavailable.
+	}
+}
+
 export function saveDrawingsForSymbol(symbol: string, items: readonly DrawingObject[]): void {
 	try {
 		const key = getStorageKey(symbol);
@@ -186,8 +223,9 @@ export function saveDrawingsForSymbol(symbol: string, items: readonly DrawingObj
 export function clearDrawingsForSymbol(symbol: string): void {
 	try {
 		const key = getStorageKey(symbol);
-		if (!key) return;
-		window.localStorage.removeItem(key);
+		if (key) window.localStorage.removeItem(key);
+		const normalized = normalizeBingxPerpetualSymbol(symbol);
+		if (normalized) window.sessionStorage.removeItem(`${SESSION_TREND_PREFIX}${normalized}`);
 	} catch {
 		// Keep the active chart responsive if localStorage is unavailable.
 	}

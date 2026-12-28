@@ -458,7 +458,7 @@ onBeforeUnmount(() => {
 			:active-preset="activePreset ?? null" @save-preset="emit('save-preset', $event)"
 			@update:drawings="emit('update:drawings', $event)" @clear-tool="emit('clear-tool')" />
 	
-		<ChartAlertsOverlay :chart="chartRef" :series="seriesRef" :symbol="symbol" :alerts="alerts"
+		<ChartAlertsOverlay :chart="chartRef" :series="seriesRef" :symbol="symbol" :candles="candles" :alerts="alerts"
 			:alert-placing="alertPlacing" @create-alert="emit('create-alert', $event)"
 			@update-alert-price="emit('update-alert-price', $event)" @delete-alert="emit('delete-alert', $event)"
 			@clear-alert-placing="emit('clear-alert-placing')" />	
