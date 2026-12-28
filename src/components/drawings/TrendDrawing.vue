@@ -28,7 +28,6 @@ const percentLabel = computed(() => {
 const midX = computed(() => (props.x1 + props.x2) / 2);
 const midY = computed(() => (props.y1 + props.y2) / 2);
 const labelX = computed(() => midX.value - 8);
-const labelWidth = computed(() => Math.max(24, percentLabel.value.length * 6));
 </script>
 
 <template>
@@ -44,12 +43,6 @@ const labelWidth = computed(() => Math.max(24, percentLabel.value.length * 6));
 			class="select-none font-sans text-[11px] font-semibold">
 			{{ percentLabel }}
 		</text>
-		<text :x="labelX" :y="midY + 15" text-anchor="end" :fill="item.style.color"
-			class="select-none font-sans text-[10px] font-medium">
-			0.5
-		</text>
-		<line :x1="labelX - labelWidth" :y1="midY + 19" :x2="labelX" :y2="midY + 19"
-			:stroke="item.style.color" :stroke-width="item.style.lineWidth" />
 		<circle v-if="selected" :cx="x1" :cy="y1" r="4" fill="#161616" :stroke="item.style.color" stroke-width="2"
 			class="cursor-crosshair" @pointerdown.stop="emit('endpoint-pointer-down', $event, item, 'start')" />
 		<circle v-if="selected" :cx="x2" :cy="y2" r="4" fill="#161616" :stroke="item.style.color" stroke-width="2"

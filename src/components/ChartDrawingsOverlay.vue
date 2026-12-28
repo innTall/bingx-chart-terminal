@@ -935,7 +935,8 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 	const paneWidth = props.chart?.timeScale().width() ?? fullWidth;
 	const currentSeconds = TIMEFRAME_SECONDS[props.timeframe];
 	const timeframeDrawings = props.drawings.filter((drawing) => {
-		if (drawing.kind === 'fibo' || drawing.kind === 'buy_sell' || drawing.kind === 'trend') {
+		if (drawing.kind === 'trend') return true;
+		if (drawing.kind === 'fibo' || drawing.kind === 'buy_sell') {
 			return drawing.sourceTimeframe === props.timeframe;
 		}
 		if (!drawing.sourceTimeframe) return true;

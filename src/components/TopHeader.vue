@@ -202,11 +202,14 @@ onBeforeUnmount(() => {
 					<div class="flex items-center rounded transition"
 						:class="activeTool === tool.kind ? 'ring-1 ring-slate-400/70' : ''">
 						<button type="button" :aria-label="tool.label"
-							class="flex items-center justify-center rounded-l border border-slate-600/80 bg-slate-700/45 px-2 py-1 font-medium transition"
-							:class="activeTool === tool.kind
-								? 'border-slate-400 bg-slate-600/70 text-slate-100'
-								: 'text-slate-300 hover:border-slate-500 hover:bg-slate-700/70 hover:text-slate-100'
-								" @click="handleDraftClick(tool.kind)">
+							class="flex items-center justify-center border border-slate-600/80 bg-slate-700/45 px-2 py-1 font-medium transition"
+							:class="[
+								tool.kind === 'trend' ? 'rounded' : 'rounded-l',
+								activeTool === tool.kind
+									? 'border-slate-400 bg-slate-600/70 text-slate-100'
+									: 'text-slate-300 hover:border-slate-500 hover:bg-slate-700/70 hover:text-slate-100',
+							]"
+							@click="handleDraftClick(tool.kind)">
 							<svg v-if="tool.kind === 'segment'" aria-hidden="true" viewBox="0 0 16 16"
 								class="h-3.5 w-3.5" fill="none">
 								<path d="M3.25 12.25 12.75 3.75" stroke="currentColor" stroke-width="1.5" />
@@ -226,7 +229,7 @@ onBeforeUnmount(() => {
 							<Square v-else class="h-3.5 w-3.5" />
 						</button>
 
-						<button type="button" :aria-label="`${tool.label} presets`" :aria-expanded="openMenuKind === tool.kind"
+						<button v-if="tool.kind !== 'trend'" type="button" :aria-label="`${tool.label} presets`" :aria-expanded="openMenuKind === tool.kind"
 							class="flex items-center rounded-r border border-l-0 border-slate-600/80 bg-neutral-900 px-1 py-1 text-slate-400 transition hover:border-slate-500 hover:bg-neutral-800 hover:text-slate-200"
 							:class="openMenuKind === tool.kind ? 'bg-neutral-800 text-slate-100' : ''"
 							@click.stop="togglePresetMenu(tool.kind)">
@@ -236,7 +239,7 @@ onBeforeUnmount(() => {
 					</div>
 
 					<!-- Выпадающий список пресетов -->
-					<div v-if="openMenuKind === tool.kind"
+					<div v-if="tool.kind !== 'trend' && openMenuKind === tool.kind"
 						class="preset-scroll absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-42 overflow-y-auto rounded border border-slate-700 bg-[#161616] py-1 shadow-lg">
 						<div v-if="presetsByKind(tool.kind).length === 0" class="px-2.5 py-1.5 text-[11px] text-slate-500">
 							No saved presets

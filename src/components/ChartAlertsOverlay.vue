@@ -87,7 +87,7 @@ function findNearestFractalPrice(coords: { x: number; y: number }): number | nul
 
 function syncChartCrosshair(event: PointerEvent) {
 	if (!props.chart || !props.series) return;
-	if (draggingAlertId !== null || props.alertPlacing) return;
+	if (draggingAlertId !== null) return;
 
 	const coords = getLocalCoords(event);
 	if (!coords) return;
