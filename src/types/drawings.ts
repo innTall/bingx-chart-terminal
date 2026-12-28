@@ -38,6 +38,7 @@ export interface DrawingObject {
   direction?: FiboDirection;
   side?: BuySellSide;
   targetPrice?: number;
+  tp1Price?: number;
   stopPrice?: number;
   /** Timeframe the drawing was created on; omitted only for legacy saved drawings. */
   sourceTimeframe?: Timeframe;

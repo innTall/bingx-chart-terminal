@@ -64,6 +64,7 @@ const renderTick = ref<number>(0);
 const magnetTarget = ref<MagnetSnapTarget | null>(null);
 const focusedId = ref<string | null>(null);
 const buySellResizeGuideY = ref<number | null>(null);
+const buySellResizeGuideX = ref<number | null>(null);
 const pendingTrendStart = ref<PriceTimePoint | null>(null);
 const pendingFiboStart = ref<{
 	point: PriceTimePoint;
@@ -80,11 +81,6 @@ const recentCandles = computed(() =>
 		? props.candles.slice(-MAGNET_CONFIG.recentCandleLimit)
 		: props.candles
 );
-
-const plotWidth = computed(() => {
-	void renderTick.value;
-	return props.chart?.timeScale().width() ?? overlayRef.value?.clientWidth ?? 0;
-});
 
 const selectedDrawing = computed(
 	() =>
@@ -248,7 +244,7 @@ function formatPositionPrice(price: number): string {
 	return formatCompactPrice(price);
 }
 
-function formatPositionLevelLabel(label: 'TP' | 'SL', price: number, entry: number): string {
+function formatPositionLevelLabel(label: 'TP' | 'TP1' | 'SL', price: number, entry: number): string {
 	const percentage = (Math.abs(price - entry) / Math.abs(entry)) * 100;
 	const sign = percentage > 0 ? '+' : '';
 	return `${label} ${formatPositionPrice(price)} (${sign}${percentage.toFixed(1)}%)`;
@@ -259,6 +255,11 @@ function formatPositionEntryLabel(entry: number, target: number, stop: number): 
 	const reward = Math.abs(target - entry);
 	const ratio = risk > 0 ? (reward / risk).toFixed(1) : '—';
 	return `Entry ${formatPositionPrice(entry)} ${ratio}`;
+}
+
+function getBuySellLeft(id: string): number | null {
+	const shape = computedShapes.value.find((candidate) => candidate.item.id === id);
+	return shape?.kind === 'buy_sell' ? shape.left : null;
 }
 
 function getLocalCoords(event: PointerEvent): { x: number; y: number } | null {
@@ -386,25 +387,35 @@ function handleOverlayPointerDown(event: PointerEvent) {
 
 	if (isPositionTool) {
 		const existingPosition = props.drawings.some((drawing) => drawing.kind === 'buy_sell');
-		if (existingPosition && !window.confirm('Change?')) return;
+		if (existingPosition && !window.confirm('Replace the existing Buy/Sell setup?')) return;
 		if (!existingPosition && manualDrawingCount() >= 20) return;
 
 		const side = props.activeTool === 'position-buy' ? 'buy' : 'sell';
 		const range = point.price * 0.01;
 		const timeframeSeconds = TIMEFRAME_SECONDS[props.timeframe];
+		const lastCandle = props.candles[props.candles.length - 1];
+		const targetPrice = side === 'buy' ? point.price + range : point.price - range;
+		const stopPrice = side === 'buy' ? point.price - range : point.price + range;
+		const start = {
+			...point,
+			time: (lastCandle
+				? lastCandle.time + timeframeSeconds * 2
+				: Number(point.time)) as UTCTimestamp,
+		};
 		const id = `buy_sell_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 		const position: DrawingObject = {
 			id,
 			symbol: props.symbol,
 			kind: 'buy_sell',
 			side,
-			start: point,
+			start,
 			end: {
-				time: (Number(point.time) + timeframeSeconds * 10) as UTCTimestamp,
-				price: point.price,
+				time: (Number(start.time) + timeframeSeconds * 10) as UTCTimestamp,
+				price: start.price,
 			},
-			targetPrice: side === 'buy' ? point.price + range : point.price - range,
-			stopPrice: side === 'buy' ? point.price - range : point.price + range,
+			targetPrice,
+			tp1Price: (start.price + targetPrice) / 2,
+			stopPrice,
 			sourceTimeframe: props.timeframe,
 			style: { ...DEFAULT_DRAWING_STYLE, label: side === 'buy' ? 'Buy' : 'Sell' },
 		};
@@ -412,7 +423,9 @@ function handleOverlayPointerDown(event: PointerEvent) {
 		focusedId.value = null;
 		clearMagnetTarget();
 		commitDrawings([
-			...props.drawings.filter((drawing) => drawing.kind !== 'buy_sell'),
+			...props.drawings.filter(
+				(drawing) => drawing.kind !== 'buy_sell' || drawing.symbol !== props.symbol
+			),
 			position,
 		]);
 		emit('clear-tool');
@@ -610,9 +623,11 @@ function handleBuySellEntryPointerDown(event: PointerEvent, item: DrawingObject)
 	if (event.button !== 0 || props.activeTool !== 'none') return;
 	event.stopPropagation();
 	if (!canEditDrawing(item) || item.kind !== 'buy_sell' || !item.end) return;
-	const point = pickPoint(event, false);
+	const point = pickBuySellPoint(event);
 	if (!point) return;
 	selectedId.value = item.id;
+	buySellResizeGuideY.value = priceToY(item.start.price);
+	buySellResizeGuideX.value = getBuySellLeft(item.id);
 	dragState = {
 		type: 'move-buy-sell',
 		id: item.id,
@@ -628,26 +643,23 @@ function handleBuySellEntryPointerDown(event: PointerEvent, item: DrawingObject)
 function handleBuySellLevelPointerDown(
 	event: PointerEvent,
 	item: DrawingObject,
-	level: 'top' | 'bottom'
+	level: 'top' | 'bottom' | 'tp1'
 ) {
 	if (event.button !== 0 || props.activeTool !== 'none') return;
 	event.stopPropagation();
 	if (!canEditDrawing(item) || item.kind !== 'buy_sell') return;
 	const isTargetLevel = (level === 'top') === (item.side === 'buy');
-	const levelPrice = isTargetLevel ? item.targetPrice : item.stopPrice;
+	const levelPrice =
+		level === 'tp1'
+			? item.tp1Price ?? (item.start.price + (item.targetPrice ?? item.start.price)) / 2
+			: isTargetLevel
+				? item.targetPrice
+				: item.stopPrice;
 	if (levelPrice === undefined) return;
 	selectedId.value = item.id;
 	dragState = { type: 'resize-buy-sell-level', id: item.id, level };
 	buySellResizeGuideY.value = priceToY(levelPrice);
-	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
-}
-
-function handleBuySellWidthPointerDown(event: PointerEvent, item: DrawingObject) {
-	if (event.button !== 0 || props.activeTool !== 'none') return;
-	event.stopPropagation();
-	if (!canEditDrawing(item) || item.kind !== 'buy_sell') return;
-	selectedId.value = item.id;
-	dragState = { type: 'resize-buy-sell-width', id: item.id };
+	buySellResizeGuideX.value = getBuySellLeft(item.id);
 	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
 }
 
@@ -687,14 +699,16 @@ function handleSegmentRightPointerDown(event: PointerEvent, item: DrawingObject)
 	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
 }
 
-function pickBuySellWidthPoint(event: PointerEvent): PriceTimePoint | null {
+function pickBuySellPoint(event: PointerEvent): PriceTimePoint | null {
 	const point = pickPoint(event, false);
 	const coords = getLocalCoords(event);
 	const lastCandle = props.candles[props.candles.length - 1];
 	if (!point || !coords || !lastCandle) return point;
+	const chartTime = xToTime(coords.x);
+	if (chartTime !== null) return { ...point, time: chartTime };
 	const lastX = timeToCoordinate(props.chart, lastCandle.time);
 	const barSpacing = props.chart?.timeScale().options().barSpacing;
-	if (lastX === null || typeof barSpacing !== 'number' || barSpacing <= 0 || coords.x <= lastX) {
+	if (lastX === null || typeof barSpacing !== 'number' || barSpacing <= 0) {
 		return point;
 	}
 	return {
@@ -756,19 +770,14 @@ function handlePointerMove(event: PointerEvent) {
 		if (!point) return;
 		buySellResizeGuideY.value = priceToY(point.price);
 		applyDragUpdate(point);
+		buySellResizeGuideX.value = getBuySellLeft(dragState.id);
 		return;
 	}
 
 	if (dragState.type === 'move-buy-sell') {
-		const point = pickPoint(event, false);
+		const point = pickBuySellPoint(event);
 		if (!point) return;
-		applyDragUpdate(point);
-		return;
-	}
-
-	if (dragState.type === 'resize-buy-sell-width') {
-		const point = pickBuySellWidthPoint(event);
-		if (!point) return;
+		buySellResizeGuideY.value = priceToY(point.price);
 		applyDragUpdate(point);
 		return;
 	}
@@ -834,13 +843,15 @@ function handlePointerUp(event: PointerEvent) {
 			mode.type === 'resize-rect-end' ||
 			mode.type === 'resize-trend-start' ||
 			mode.type === 'resize-trend-end';
-		const point = pickPoint(
-			event,
-			usesMagnet,
-			mode.type === 'resize-trend-start' || mode.type === 'resize-trend-end'
-				? ['high', 'low']
-				: undefined
-		);
+		const point = mode.type === 'move-buy-sell'
+			? pickBuySellPoint(event)
+			: pickPoint(
+					event,
+					usesMagnet,
+					mode.type === 'resize-trend-start' || mode.type === 'resize-trend-end'
+						? ['high', 'low']
+						: undefined
+				);
 		if (point) {
 			applyDragUpdate(
 				point,
@@ -854,6 +865,7 @@ function handlePointerUp(event: PointerEvent) {
 	dragState = { type: 'none' };
 	dragDidMove = false;
 	buySellResizeGuideY.value = null;
+	buySellResizeGuideX.value = null;
 	clearMagnetTarget();
 }
 
@@ -979,7 +991,6 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 		segmentStartX: getSegmentStartX,
 		segmentEndX: getSegmentEndX,
 		buySellStartX: getBuySellX,
-		buySellEndX: getBuySellX,
 	});
 });
 
@@ -1012,6 +1023,7 @@ watch(
 		selectedId.value = null;
 		focusedId.value = null;
 		buySellResizeGuideY.value = null;
+		buySellResizeGuideX.value = null;
 		pendingFiboStart.value = null;
 		pendingTrendStart.value = null;
 		dragState = { type: 'none' };
@@ -1114,18 +1126,20 @@ onBeforeUnmount(() => {
 					:ray-end="shape.rayEnd" @shape-pointer-down="handleShapePointerDown" />
 
 				<BuySellDrawing v-else-if="shape.kind === 'buy_sell'" :item="shape.item" :left="shape.left"
-					:right="shape.right" :y-entry="shape.yEntry" :y-target="shape.yTarget" :y-stop="shape.yStop"
+					:right="shape.right" :y-entry="shape.yEntry" :y-tp1="shape.yTp1"
+					:y-target="shape.yTarget" :y-stop="shape.yStop"
 					:y-top="shape.yTop" :y-bottom="shape.yBottom"
 					:entry-label="formatPositionEntryLabel(shape.entryPrice, shape.targetPrice, shape.stopPrice)"
+					:tp1-label="formatPositionLevelLabel('TP1', shape.item.tp1Price ?? (shape.entryPrice + shape.targetPrice) / 2, shape.entryPrice)"
 					:target-label="formatPositionLevelLabel('TP', shape.targetPrice, shape.entryPrice)"
 					:stop-label="formatPositionLevelLabel('SL', shape.stopPrice, shape.entryPrice)"
 					:selected="selectedId === shape.item.id"
 					@entry-pointer-down="handleBuySellEntryPointerDown"
-					@level-pointer-down="handleBuySellLevelPointerDown"
-					@width-pointer-down="handleBuySellWidthPointerDown" />
+					@level-pointer-down="handleBuySellLevelPointerDown" />
 			</g>
 
-			<line v-if="buySellResizeGuideY !== null" x1="0" :x2="plotWidth"
+			<line v-if="buySellResizeGuideY !== null && buySellResizeGuideX !== null" x1="0"
+				:x2="buySellResizeGuideX"
 				:y1="buySellResizeGuideY" :y2="buySellResizeGuideY" stroke="#94a3b8"
 				stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.65"
 				class="pointer-events-none" />

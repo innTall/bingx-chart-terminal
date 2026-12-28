@@ -1,5 +1,7 @@
 import type { DrawingObject, PriceTimePoint } from '../types/drawings';
 
+const BUY_SELL_WIDTH_PX = 132;
+
 export type ProjectedDrawing =
 	| {
 			item: DrawingObject;
@@ -52,6 +54,7 @@ export type ProjectedDrawing =
 			left: number;
 			right: number;
 			yEntry: number;
+			yTp1: number;
 			yTarget: number;
 			yStop: number;
 			yTop: number;
@@ -70,7 +73,6 @@ export interface DrawingProjection {
 	segmentStartX?: (item: DrawingObject, startTime: PriceTimePoint['time']) => number | null;
 	segmentEndX?: (item: DrawingObject, endTime: PriceTimePoint['time']) => number | null;
 	buySellStartX?: (item: DrawingObject, startTime: PriceTimePoint['time']) => number | null;
-	buySellEndX?: (item: DrawingObject, endTime: PriceTimePoint['time']) => number | null;
 }
 
 export function projectDrawings(
@@ -84,7 +86,6 @@ export function projectDrawings(
 		segmentStartX,
 		segmentEndX,
 		buySellStartX,
-		buySellEndX,
 	}: DrawingProjection
 ): ProjectedDrawing[] {
 	const result: ProjectedDrawing[] = [];
@@ -119,25 +120,33 @@ export function projectDrawings(
 				continue;
 			}
 			const startX = buySellStartX?.(item, item.start.time) ?? x1;
-			const endX = buySellEndX?.(item, endPoint.time) ?? timeToX(endPoint.time);
+			const yTp1 = priceToY(item.tp1Price ?? (item.start.price + item.targetPrice) / 2);
 			const yEntry = priceToY(item.start.price);
 			const yTarget = priceToY(item.targetPrice);
 			const yStop = priceToY(item.stopPrice);
-			if (startX === null || endX === null || yEntry === null || yTarget === null || yStop === null) {
+			if (
+				startX === null ||
+				yTp1 === null ||
+				yEntry === null ||
+				yTarget === null ||
+				yStop === null
+			) {
 				continue;
 			}
-			const left = Math.max(leftEdge, Math.min(rightEdge, Math.min(startX, endX)));
-			const right = Math.max(leftEdge, Math.min(rightEdge, Math.max(startX, endX)));
+			const left = startX;
+			const right = left + BUY_SELL_WIDTH_PX;
+			if (right < leftEdge || left > rightEdge) continue;
 			result.push({
 				item,
 				kind: 'buy_sell',
 				left,
 				right,
 				yEntry,
+				yTp1,
 				yTarget,
 				yStop,
-				yTop: Math.min(yEntry, yTarget, yStop),
-				yBottom: Math.max(yEntry, yTarget, yStop),
+				yTop: Math.min(yEntry, yTp1, yTarget, yStop),
+				yBottom: Math.max(yEntry, yTp1, yTarget, yStop),
 				entryPrice: item.start.price,
 				targetPrice: item.targetPrice,
 				stopPrice: item.stopPrice,

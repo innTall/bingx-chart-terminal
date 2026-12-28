@@ -33,8 +33,7 @@ export type DragMode =
 			origTargetPrice: number;
 			origStopPrice: number;
 	  }
-	| { type: 'resize-buy-sell-level'; id: string; level: 'top' | 'bottom' }
-	| { type: 'resize-buy-sell-width'; id: string };
+	| { type: 'resize-buy-sell-level'; id: string; level: 'top' | 'bottom' | 'tp1' };
 
 function boundedTime(time: number): UTCTimestamp {
 	return Math.max(1, Math.floor(time)) as UTCTimestamp;
@@ -129,6 +128,7 @@ export function updateDrawingForDrag(
 					price: mode.origEnd.price + dp,
 				},
 				targetPrice: mode.origTargetPrice + dp,
+				tp1Price: (drawing.tp1Price ?? (mode.origStart.price + mode.origTargetPrice) / 2) + dp,
 				stopPrice: mode.origStopPrice + dp,
 			};
 		}
@@ -140,6 +140,19 @@ export function updateDrawingForDrag(
 			) {
 				return null;
 			}
+			if (mode.level === 'tp1') {
+				const minPrice = Math.min(drawing.start.price, drawing.targetPrice);
+				const maxPrice = Math.max(drawing.start.price, drawing.targetPrice);
+				const minDistance = Math.max(
+					Math.abs(drawing.start.price) * 1e-8,
+					Number.EPSILON
+				);
+				const price = Math.min(
+					maxPrice - minDistance,
+					Math.max(minPrice + minDistance, point.price)
+				);
+				return { ...drawing, tp1Price: price };
+			}
 			const side = drawing.side ?? 'buy';
 			const updatesTarget =
 				mode.level === 'top' ? side === 'buy' : side === 'sell';
@@ -149,21 +162,25 @@ export function updateDrawingForDrag(
 				: !targetIsAboveEntry;
 			const minDistance = Math.max(Math.abs(drawing.start.price) * 1e-8, Number.EPSILON);
 			const price = isLevelAboveEntry
-				? Math.max(drawing.start.price + minDistance, point.price)
-				: Math.min(drawing.start.price - minDistance, point.price);
-			return updatesTarget
-				? { ...drawing, targetPrice: price }
-				: { ...drawing, stopPrice: price };
-		}
-		case 'resize-buy-sell-width':
-			if (drawing.kind !== 'buy_sell' || !drawing.end) return null;
+				? Math.max(drawing.start.price + minDistance * 2, point.price)
+				: Math.min(drawing.start.price - minDistance * 2, point.price);
+			if (!updatesTarget) return { ...drawing, stopPrice: price };
+			const tp1Price = drawing.tp1Price ?? (drawing.start.price + drawing.targetPrice) / 2;
+			const minPrice = Math.min(drawing.start.price, price);
+			const maxPrice = Math.max(drawing.start.price, price);
+			const tp1MinDistance = Math.max(
+				Math.abs(drawing.start.price) * 1e-8,
+				Number.EPSILON
+			);
 			return {
 				...drawing,
-				end: {
-					time: Math.max(Number(drawing.start.time) + 1, Number(point.time)) as UTCTimestamp,
-					price: drawing.end.price,
-				},
+				targetPrice: price,
+				tp1Price: Math.min(
+					maxPrice - tp1MinDistance,
+					Math.max(minPrice + tp1MinDistance, tp1Price)
+				),
 			};
+		}
 		case 'move-ray':
 			const rayIsSnapped = snappedPrice !== undefined;
 			return {

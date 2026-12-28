@@ -67,6 +67,12 @@ function hasLabel(item: unknown): item is DrawingObject {
 			Number.isFinite(item.stopPrice) &&
 			item.stopPrice > 0 &&
 			isPriceTimePoint(item.start) &&
+			(item.tp1Price === undefined ||
+				(typeof item.tp1Price === 'number' &&
+					Number.isFinite(item.tp1Price) &&
+					item.tp1Price > 0 &&
+					item.tp1Price > Math.min(item.start.price, item.targetPrice) &&
+					item.tp1Price < Math.max(item.start.price, item.targetPrice))) &&
 			(item.side === 'buy'
 				? item.targetPrice > item.start.price && item.stopPrice < item.start.price
 				: item.targetPrice < item.start.price && item.stopPrice > item.start.price) &&
@@ -103,11 +109,33 @@ function filterLabeledDrawings(items: unknown): DrawingObject[] {
 }
 
 function normalizeDrawings(items: unknown): DrawingObject[] {
-	return filterLabeledDrawings(items).flatMap((item) => {
-		if (item.source === 'auto') return [];
+	const normalized: DrawingObject[] = [];
+	for (const item of filterLabeledDrawings(items)) {
+		if (item.source === 'auto') continue;
 		const symbol = normalizeBingxPerpetualSymbol(item.symbol);
-		return symbol ? [{ ...item, symbol }] : [];
-	});
+		if (!symbol) continue;
+		const normalizedItem: DrawingObject =
+			item.kind === 'buy_sell'
+				? {
+						...item,
+						symbol,
+						tp1Price:
+							item.tp1Price ?? (item.start.price + (item.targetPrice ?? item.start.price)) / 2,
+					}
+				: { ...item, symbol };
+		if (normalizedItem.kind === 'buy_sell') {
+			for (let index = normalized.length - 1; index >= 0; index -= 1) {
+				if (
+					normalized[index]?.kind === 'buy_sell' &&
+					normalized[index]?.symbol === symbol
+				) {
+					normalized.splice(index, 1);
+				}
+			}
+		}
+		normalized.push(normalizedItem);
+	}
+	return normalized;
 }
 
 function getStorageKey(symbol: string): string | null {
@@ -144,9 +172,10 @@ export function migrateDrawingStorageSymbols(): void {
 		const targetKeys = new Set<string>();
 		for (const [symbol, drawings] of drawingsBySymbol) {
 			const key = `${LS_PREFIX}${symbol}`;
-			window.localStorage.setItem(key, JSON.stringify(
-				drawings.slice(0, MAX_OBJECTS_PER_SYMBOL)
-			));
+			window.localStorage.setItem(
+				key,
+				JSON.stringify(normalizeDrawings(drawings).slice(0, MAX_OBJECTS_PER_SYMBOL))
+			);
 			targetKeys.add(key);
 		}
 		for (const key of drawingKeys) {
