@@ -4,7 +4,6 @@ import {
 } from '../config/watchlist';
 import type {
 	AutoRaidDirection,
-	AutoRaidKind,
 	DrawingObject,
 } from '../types/drawings';
 import { calculateFractals, type Fractal } from '../utils/fractals';
@@ -35,15 +34,12 @@ export interface AutoKeyLevelsResult {
 
 const STORAGE_PREFIX = 'bingx_auto_markup:';
 const AUTO_ENABLED_KEY = 'bingx_auto_enabled';
-const ACTIVE_RAID_WINDOW_CANDLES = 20;
 
 type AutoRaidDrawing = DrawingObject & {
 	autoMetadata: {
 		levelType: 'Raid';
 		direction: AutoRaidDirection;
 		fractalTime: number;
-		raidKind?: AutoRaidKind;
-		reRaid?: boolean;
 		tickSize?: number;
 	};
 	end: NonNullable<DrawingObject['end']>;
@@ -200,9 +196,22 @@ export function loadAutoMarkupState(symbol: string): AutoMarkupState {
 	if (!isAutoMarkupState(parsed, normalized)) {
 		throw new Error(`Auto markup for ${normalized} has an invalid stored shape.`);
 	}
+	const dailyRaids = selectCycleRaids(parsed.drawings, '1d');
+	const fourHourRaids = selectCycleRaids(parsed.drawings, '4h').filter(
+		(raid) =>
+			!dailyRaids.some((dailyRaid) =>
+				raidsShareNormalizedPrice(dailyRaid, raid)
+			)
+	);
 	return {
 		symbol: parsed.symbol,
-		drawings: parsed.drawings,
+		drawings: [
+			...parsed.drawings.filter(
+				(drawing) => drawing.autoMetadata?.levelType !== 'Raid'
+			),
+			...dailyRaids,
+			...fourHourRaids,
+		],
 		timeframes: parsed.timeframes,
 		computedAt: parsed.computedAt,
 		status: parsed.status,
@@ -257,9 +266,8 @@ function makeRaidDrawing(
 	candleTime: number,
 	price: number,
 	tickSize: number,
-	fractalTime: number,
-	raidKind: AutoRaidKind
-): DrawingObject {
+	fractalTime: number
+): AutoRaidDrawing {
 	const seconds = TIMEFRAME_SECONDS[timeframe];
 	return {
 		id: `auto_${timeframe}_raid_${direction}_${candleTime}`,
@@ -269,8 +277,6 @@ function makeRaidDrawing(
 			levelType: 'Raid',
 			direction,
 			fractalTime,
-			raidKind,
-			reRaid: raidKind === 're-raid',
 			tickSize,
 		},
 		kind: 'segment',
@@ -328,6 +334,94 @@ function decimalPlaces(value: number): number {
 	return Math.max(0, fractionDigits - exponent);
 }
 
+function selectCycleRaids(
+	drawings: readonly DrawingObject[],
+	timeframe: AutoKeyLevelTimeframe
+): AutoRaidDrawing[] {
+	const activeLevelTimes = drawings
+		.filter(
+			(drawing) =>
+				drawing.sourceTimeframe === timeframe &&
+				drawing.kind === 'ray' &&
+				(drawing.autoMetadata?.levelType === 'FH' ||
+					drawing.autoMetadata?.levelType === 'FL')
+		)
+		.map((drawing) => Number(drawing.start.time))
+		.filter(Number.isFinite);
+	const cycleStart =
+		activeLevelTimes.length > 0
+			? Math.min(...activeLevelTimes)
+			: Number.POSITIVE_INFINITY;
+	const latestRaidByDirection = new Map<AutoRaidDirection, AutoRaidDrawing>();
+	for (const drawing of drawings) {
+		if (
+			drawing.sourceTimeframe !== timeframe ||
+			drawing.kind !== 'segment' ||
+			drawing.autoMetadata?.levelType !== 'Raid' ||
+			(drawing.autoMetadata.direction !== 'high' &&
+				drawing.autoMetadata.direction !== 'low') ||
+			drawing.end === undefined
+		) {
+			continue;
+		}
+		const direction = drawing.autoMetadata.direction;
+		const fractalTime =
+			drawing.autoMetadata.fractalTime ?? Number(drawing.start.time);
+		const breakTime =
+			Number(drawing.end.time) - TIMEFRAME_SECONDS[timeframe];
+		if (fractalTime < cycleStart || breakTime < cycleStart) continue;
+		const current = latestRaidByDirection.get(direction);
+		if (
+			current === undefined ||
+			breakTime >
+				Number(current.end.time) - TIMEFRAME_SECONDS[timeframe]
+		) {
+			const tickSize = drawing.autoMetadata.tickSize;
+			latestRaidByDirection.set(direction, {
+				...drawing,
+				end: drawing.end,
+				start: {
+					...drawing.start,
+					time: fractalTime as DrawingObject['start']['time'],
+					price:
+						tickSize !== undefined
+							? normalizePrice(drawing.start.price, tickSize)
+							: drawing.start.price,
+				},
+				autoMetadata: {
+					levelType: 'Raid',
+					direction,
+					fractalTime,
+					...(tickSize === undefined ? {} : { tickSize }),
+				},
+				style: {
+					...drawing.style,
+					color: '#eab308',
+					lineWidth: timeframe === '1d' ? 3 : 2,
+					lineStyle: 'dotted',
+					label: `Raid ${timeframe} A`,
+				},
+			});
+		}
+	}
+	return [...latestRaidByDirection.values()];
+}
+
+function raidsShareNormalizedPrice(
+	dailyRaid: AutoRaidDrawing,
+	fourHourRaid: AutoRaidDrawing
+): boolean {
+	const tickSize =
+		dailyRaid.autoMetadata.tickSize ?? fourHourRaid.autoMetadata.tickSize;
+	if (tickSize === undefined) {
+		return dailyRaid.start.price === fourHourRaid.start.price;
+	}
+	return (
+		normalizePrice(dailyRaid.start.price, tickSize) ===
+		normalizePrice(fourHourRaid.start.price, tickSize)
+	);
+}
+
 function pickLevel(
 	fractals: readonly Fractal[],
 	type: 'high' | 'low',
@@ -380,13 +474,6 @@ function calculateTimeframe(
 	const fractals = calculateFractals(closedCandles);
 	const firstCandleTime =
 		candles.length > 0 ? Number(candles[0].time) : undefined;
-	const latestCandleTime =
-		candles.length > 0 ? Number(candles[candles.length - 1].time) : undefined;
-	const activeRaidWindowStart =
-		latestCandleTime === undefined
-			? Number.POSITIVE_INFINITY
-			: latestCandleTime -
-				(ACTIVE_RAID_WINDOW_CANDLES - 1) * TIMEFRAME_SECONDS[timeframe];
 	const knownFractals = new Set(
 		fractals.map((fractal) => `${fractal.type}_${fractal.time}`)
 	);
@@ -430,10 +517,7 @@ function calculateTimeframe(
 			}
 			const breakTime =
 				Number(drawing.end.time) - TIMEFRAME_SECONDS[timeframe];
-			return (
-				breakTime < firstCandleTime &&
-				breakTime >= activeRaidWindowStart
-			);
+			return breakTime < firstCandleTime;
 		})
 		.sort(
 			(a, b) =>
@@ -447,10 +531,9 @@ function calculateTimeframe(
 				price: normalizePrice(drawing.start.price, tickSize),
 			},
 			autoMetadata: {
-				...drawing.autoMetadata,
-				raidKind:
-					drawing.autoMetadata.raidKind ??
-					(drawing.autoMetadata.reRaid ? 're-raid' : 'raid'),
+				levelType: 'Raid' as const,
+				direction: drawing.autoMetadata.direction,
+				fractalTime: drawing.autoMetadata.fractalTime,
 				tickSize,
 			},
 			style: {
@@ -461,17 +544,7 @@ function calculateTimeframe(
 				label: `Raid ${timeframe} A`,
 			},
 		}));
-	const raids: DrawingObject[] = [...retainedRaids];
-	const lastRaidByDirection = new Map<
-		AutoRaidDirection,
-		{ breakTime: number; raidKind: AutoRaidKind }
-	>();
-	for (const drawing of retainedRaids) {
-		lastRaidByDirection.set(drawing.autoMetadata.direction, {
-			breakTime: Number(drawing.end.time) - TIMEFRAME_SECONDS[timeframe],
-			raidKind: drawing.autoMetadata.raidKind ?? 'raid',
-		});
-	}
+	const raids: AutoRaidDrawing[] = [...retainedRaids];
 	const levelBreaks = new Map<
 		number,
 		Array<{ direction: AutoRaidDirection; fractal: Fractal; price: number }>
@@ -502,7 +575,6 @@ function calculateTimeframe(
 		);
 		if (!breakout) continue;
 		raidedFractals.add(`${fractal.type}_${fractal.time}`);
-		if (Number(breakout.time) < activeRaidWindowStart) continue;
 		const entries = levelBreaks.get(Number(breakout.time)) ?? [];
 		entries.push({ direction, fractal, price });
 		levelBreaks.set(Number(breakout.time), entries);
@@ -522,12 +594,6 @@ function calculateTimeframe(
 			const leftmostBreak = directionBreaks.reduce((leftmost, candidate) =>
 				candidate.fractal.time < leftmost.fractal.time ? candidate : leftmost
 			);
-			const previousRaid = lastRaidByDirection.get(direction);
-			const raidKind: AutoRaidKind =
-				previousRaid !== undefined &&
-				leftmostBreak.fractal.time > previousRaid.breakTime
-					? 're-raid'
-					: 'raid';
 			raids.push(
 				makeRaidDrawing(
 					symbol,
@@ -536,11 +602,9 @@ function calculateTimeframe(
 					breakTime,
 					leftmostBreak.price,
 					tickSize,
-					leftmostBreak.fractal.time,
-					raidKind
+					leftmostBreak.fractal.time
 				)
 			);
-			lastRaidByDirection.set(direction, { breakTime, raidKind });
 		}
 	}
 
@@ -565,10 +629,40 @@ function calculateTimeframe(
 		forbiddenPrices,
 		raidedFractals
 	);
+	const activeLevelTimes = [high?.time, low?.time].filter(
+		(time): time is number => time !== undefined
+	);
+	const activeCycleStart =
+		activeLevelTimes.length > 0
+			? Math.min(...activeLevelTimes)
+			: Number.POSITIVE_INFINITY;
+	const latestRaidByDirection = new Map<AutoRaidDirection, AutoRaidDrawing>();
+	for (const drawing of raids) {
+		const breakTime =
+			Number(drawing.end?.time) - TIMEFRAME_SECONDS[timeframe];
+		const fractalTime = drawing.autoMetadata?.fractalTime;
+		const direction = drawing.autoMetadata?.direction;
+		if (
+			typeof fractalTime !== 'number' ||
+			(direction !== 'high' && direction !== 'low') ||
+			fractalTime < activeCycleStart ||
+			breakTime < activeCycleStart
+		) {
+			continue;
+		}
+		const current = latestRaidByDirection.get(direction);
+		if (
+			current === undefined ||
+			breakTime >
+				Number(current.end.time) - TIMEFRAME_SECONDS[timeframe]
+		) {
+			latestRaidByDirection.set(direction, drawing);
+		}
+	}
 
 	return {
 		drawings: [
-			...raids,
+			...latestRaidByDirection.values(),
 			...(high ? [makeLevelDrawing(symbol, timeframe, high, tickSize)] : []),
 			...(low ? [makeLevelDrawing(symbol, timeframe, low, tickSize)] : []),
 		],
@@ -636,18 +730,28 @@ export async function calculateAutoKeyLevels(
 	);
 
 	const fourHour = calculateTimeframe(
-			state.symbol,
-			'4h',
-			fourHourCandles,
-			state.drawings,
-			currentPrice,
-			tickSize,
-			corridor,
-			forbiddenPrices
+		state.symbol,
+		'4h',
+		fourHourCandles,
+		state.drawings,
+		currentPrice,
+		tickSize,
+		corridor,
+		forbiddenPrices
+	);
+	const dailyRaidPrices = new Set(
+		daily.drawings
+			.filter((drawing) => drawing.autoMetadata?.levelType === 'Raid')
+			.map((drawing) => normalizePrice(drawing.start.price, tickSize))
+	);
+	const fourHourDrawings = fourHour.drawings.filter(
+		(drawing) =>
+			drawing.autoMetadata?.levelType !== 'Raid' ||
+			!dailyRaidPrices.has(normalizePrice(drawing.start.price, tickSize))
 	);
 
 	return {
-			drawings: [...daily.drawings, ...fourHour.drawings],
+		drawings: [...daily.drawings, ...fourHourDrawings],
 		timeframes: { '1d': daily.metadata, '4h': fourHour.metadata },
 		computedAt: Date.now(),
 	};

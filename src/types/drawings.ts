@@ -7,7 +7,6 @@ export type BuySellSide = 'buy' | 'sell';
 export type DrawingSource = 'manual' | 'auto';
 export type AutoKeyLevelType = 'FH' | 'FL' | 'Raid';
 export type AutoRaidDirection = 'high' | 'low';
-export type AutoRaidKind = 'raid' | 're-raid';
 
 export interface PriceTimePoint {
   time: UTCTimestamp;
@@ -24,8 +23,6 @@ export interface DrawingStyle {
 export interface AutoDrawingMetadata {
   levelType: AutoKeyLevelType;
   direction?: AutoRaidDirection;
-  raidKind?: AutoRaidKind;
-  reRaid?: boolean;
   fractalTime?: number;
   tickSize?: number;
 }
