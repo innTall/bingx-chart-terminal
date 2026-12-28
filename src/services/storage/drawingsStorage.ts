@@ -3,6 +3,7 @@ import {
 	normalizeBingxPerpetualSymbol,
 	TIMEFRAMES,
 } from '../../config/watchlist';
+import { clampBuySellTp1Price } from '../../utils/buySellPrices';
 
 const LS_PREFIX = 'rm_chart:drawings:v1:';
 const SESSION_TREND_PREFIX = 'rm_chart:trend:v1:';
@@ -67,12 +68,6 @@ function hasLabel(item: unknown): item is DrawingObject {
 			Number.isFinite(item.stopPrice) &&
 			item.stopPrice > 0 &&
 			isPriceTimePoint(item.start) &&
-			(item.tp1Price === undefined ||
-				(typeof item.tp1Price === 'number' &&
-					Number.isFinite(item.tp1Price) &&
-					item.tp1Price > 0 &&
-					item.tp1Price > Math.min(item.start.price, item.targetPrice) &&
-					item.tp1Price < Math.max(item.start.price, item.targetPrice))) &&
 			(item.side === 'buy'
 				? item.targetPrice > item.start.price && item.stopPrice < item.start.price
 				: item.targetPrice < item.start.price && item.stopPrice > item.start.price) &&
@@ -119,8 +114,11 @@ function normalizeDrawings(items: unknown): DrawingObject[] {
 				? {
 						...item,
 						symbol,
-						tp1Price:
-							item.tp1Price ?? (item.start.price + (item.targetPrice ?? item.start.price)) / 2,
+						tp1Price: clampBuySellTp1Price(
+							item.start.price,
+							item.targetPrice ?? item.start.price,
+							item.tp1Price
+						),
 					}
 				: { ...item, symbol };
 		if (normalizedItem.kind === 'buy_sell') {

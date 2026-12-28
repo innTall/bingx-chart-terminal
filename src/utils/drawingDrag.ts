@@ -1,5 +1,6 @@
 import type { UTCTimestamp } from 'lightweight-charts';
 import type { DrawingObject, PriceTimePoint } from '../types/drawings';
+import { clampBuySellTp1Price } from './buySellPrices';
 
 export type DragMode =
 	| { type: 'none' }
@@ -31,6 +32,7 @@ export type DragMode =
 			origStart: PriceTimePoint;
 			origEnd: PriceTimePoint;
 			origTargetPrice: number;
+			origTp1Price: number;
 			origStopPrice: number;
 	  }
 	| { type: 'resize-buy-sell-level'; id: string; level: 'top' | 'bottom' | 'tp1' };
@@ -128,7 +130,11 @@ export function updateDrawingForDrag(
 					price: mode.origEnd.price + dp,
 				},
 				targetPrice: mode.origTargetPrice + dp,
-				tp1Price: (drawing.tp1Price ?? (mode.origStart.price + mode.origTargetPrice) / 2) + dp,
+				tp1Price: clampBuySellTp1Price(
+					mode.origStart.price + dp,
+					mode.origTargetPrice + dp,
+					mode.origTp1Price + dp
+				),
 				stopPrice: mode.origStopPrice + dp,
 			};
 		}
@@ -165,19 +171,13 @@ export function updateDrawingForDrag(
 				? Math.max(drawing.start.price + minDistance * 2, point.price)
 				: Math.min(drawing.start.price - minDistance * 2, point.price);
 			if (!updatesTarget) return { ...drawing, stopPrice: price };
-			const tp1Price = drawing.tp1Price ?? (drawing.start.price + drawing.targetPrice) / 2;
-			const minPrice = Math.min(drawing.start.price, price);
-			const maxPrice = Math.max(drawing.start.price, price);
-			const tp1MinDistance = Math.max(
-				Math.abs(drawing.start.price) * 1e-8,
-				Number.EPSILON
-			);
 			return {
 				...drawing,
 				targetPrice: price,
-				tp1Price: Math.min(
-					maxPrice - tp1MinDistance,
-					Math.max(minPrice + tp1MinDistance, tp1Price)
+				tp1Price: clampBuySellTp1Price(
+					drawing.start.price,
+					price,
+					drawing.tp1Price
 				),
 			};
 		}

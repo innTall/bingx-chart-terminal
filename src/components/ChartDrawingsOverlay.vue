@@ -39,6 +39,7 @@ import {
 	type ProjectedDrawing,
 } from '../utils/drawingGeometry';
 import { updateDrawingForDrag, type DragMode } from '../utils/drawingDrag';
+import { clampBuySellTp1Price } from '../utils/buySellPrices';
 import { formatCompactPrice } from '../utils/priceFormatting';
 
 const props = defineProps<{
@@ -640,6 +641,11 @@ function handleBuySellEntryPointerDown(event: PointerEvent, item: DrawingObject)
 		origStart: { ...item.start },
 		origEnd: { ...item.end },
 		origTargetPrice: item.targetPrice ?? item.start.price,
+		origTp1Price: clampBuySellTp1Price(
+			item.start.price,
+			item.targetPrice ?? item.start.price,
+			item.tp1Price
+		),
 		origStopPrice: item.stopPrice ?? item.start.price,
 	};
 	(event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
