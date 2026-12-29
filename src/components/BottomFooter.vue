@@ -26,7 +26,7 @@ function confirmDelete(setup: DrawingObject) {
 	<footer class="flex h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-t border-slate-800/80 bg-[#161616] px-1.5">
 		<template v-for="setup in setups" :key="setup.id">
 			<div v-if="setup.kind === 'buy_sell' && setup.side && setup.sourceTimeframe"
-				class="group flex shrink-0 items-center rounded border font-mono text-[10px] leading-4"
+				class="group flex shrink-0 items-center rounded border font-mono text-[11px] leading-4"
 				:class="setup.side === 'buy' ? 'border-emerald-500/50' : 'border-rose-500/50'">
 				<button
 					type="button"
