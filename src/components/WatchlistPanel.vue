@@ -8,6 +8,7 @@ import {
 } from '../services/storage/terminalStorage';
 import { normalizeBingxPerpetualSymbol } from '../config/watchlist';
 import { formatInstrumentPrice } from '../utils/priceFormatting';
+import ConfirmDeleteDialog from './ConfirmDeleteDialog.vue';
 
 export type MarkerColor = 'none' | 'green' | 'yellow' | 'red' | 'white';
 export type SymbolSortMode = 'default' | 'symbol-asc' | 'symbol-desc';
@@ -234,22 +235,13 @@ onBeforeUnmount(() => {
 
 		<div class="watchlist-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
 			<template v-for="item in orderedItems" :key="item.symbol">
-				<form v-if="pendingRemovalSymbol === item.symbol"
-					class="mb-0.5 flex items-center gap-2 whitespace-nowrap rounded border border-slate-700 bg-[#161616] px-2 py-1.5 text-xs shadow-lg"
-					@submit.prevent="confirmRemoval">
-					<span class="min-w-0 flex-1 truncate font-medium text-slate-200">
-						Remove {{ item.label }}?
-					</span>
-					<button type="button"
-						class="rounded px-2 py-0.5 font-medium text-slate-300 transition hover:bg-slate-700 hover:text-white"
-						@click="cancelRemoval">
-						Cancel
-					</button>
-					<button type="submit"
-						class="rounded bg-rose-600/80 px-2 py-0.5 font-medium text-white transition hover:bg-rose-500">
-						Delete
-					</button>
-				</form>
+				<ConfirmDeleteDialog v-if="pendingRemovalSymbol === item.symbol"
+					:message="`Delete ${item.label}?`"
+					compact
+					class="mb-0.5"
+					@confirm="confirmRemoval"
+					@cancel="cancelRemoval"
+				/>
 				<div v-else :ref="(el) => setButtonRef(item.symbol, el)"
 					class="group/row mb-0.5 flex h-6 w-full items-center rounded px-1 text-left text-xs transition"
 					:class="activeSymbol === item.symbol

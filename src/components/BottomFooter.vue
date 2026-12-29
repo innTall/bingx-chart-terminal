@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { toDisplaySymbol, type Timeframe } from '../config/watchlist';
 import type { DrawingObject } from '../types/drawings';
+import ConfirmDeleteDialog from './ConfirmDeleteDialog.vue';
 
 defineProps<{
 	setups: readonly DrawingObject[];
@@ -12,10 +14,11 @@ const emit = defineEmits<{
 	(e: 'delete', setup: DrawingObject): void;
 }>();
 
+const pendingDeletionId = ref<string | null>(null);
+
 function confirmDelete(setup: DrawingObject) {
-	if (window.confirm(`Delete the ${setup.side === 'buy' ? 'Buy' : 'Sell'} setup for ${toDisplaySymbol(setup.symbol)}?`)) {
-		emit('delete', setup);
-	}
+	emit('delete', setup);
+	pendingDeletionId.value = null;
 }
 </script>
 
@@ -27,7 +30,7 @@ function confirmDelete(setup: DrawingObject) {
 				:class="setup.side === 'buy' ? 'border-emerald-500/50' : 'border-rose-500/50'">
 				<button
 					type="button"
-					class="px-2 py-0.5 transition-colors"
+					class="px-2 py-1 transition-colors"
 					:class="[
 						setup.side === 'buy' ? 'text-emerald-300' : 'text-rose-300',
 						triggeredSetupIds.includes(setup.id)
@@ -39,10 +42,16 @@ function confirmDelete(setup: DrawingObject) {
 				>
 					{{ toDisplaySymbol(setup.symbol) }}, {{ setup.sourceTimeframe }}
 				</button>
-				<button type="button" title="Delete Buy/Sell setup"
-					class="px-1 py-0.5 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 focus:opacity-100"
+				<ConfirmDeleteDialog v-if="pendingDeletionId === setup.id"
+					:message="`Delete ${toDisplaySymbol(setup.symbol)} setup?`"
+					compact
+					@confirm="confirmDelete(setup)"
+					@cancel="pendingDeletionId = null"
+				/>
+				<button v-else type="button" title="Delete Buy/Sell setup"
+					class="px-1 py-1 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 focus:opacity-100"
 					:aria-label="`Delete ${setup.symbol} Buy/Sell setup`"
-					@click.stop="confirmDelete(setup)">
+					@click.stop="pendingDeletionId = setup.id">
 					×
 				</button>
 			</div>

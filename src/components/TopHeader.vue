@@ -3,6 +3,7 @@ import { Camera, Bell, ChevronDown, Magnet, Square, Trash2 } from 'lucide-vue-ne
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { TIMEFRAMES, type Timeframe } from '../config/watchlist';
 import type { DrawingKind, DrawingPreset } from '../types/drawings';
+import ConfirmDeleteDialog from './ConfirmDeleteDialog.vue';
 
 export type DataSourceType = 'bingx' | 'oanda';
 export type DrawingToolType =
@@ -212,9 +213,9 @@ onBeforeUnmount(() => {
 							@click="handleDraftClick(tool.kind)">
 							<svg v-if="tool.kind === 'segment'" aria-hidden="true" viewBox="0 0 16 16"
 								class="h-3.5 w-3.5" fill="none">
-								<path d="M3.25 12.25 12.75 3.75" stroke="currentColor" stroke-width="1.5" />
-								<circle cx="3.25" cy="12.25" r="1.75" fill="currentColor" />
-								<circle cx="12.75" cy="3.75" r="1.75" fill="currentColor" />
+								<path d="M2.5 12.5 13.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+								<path d="M8 8v3" stroke="currentColor" stroke-width="1" stroke-linecap="round" />
+								<circle cx="8" cy="8" r="1.25" fill="currentColor" />
 							</svg>
 							<svg v-else-if="tool.kind === 'trend'" aria-hidden="true" viewBox="0 0 16 16" fill="none">
 								<path d="M2.5 12 13.5 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -370,20 +371,12 @@ onBeforeUnmount(() => {
 							<Trash2 class="h-3.5 w-3.5" />
 							<span>A</span>
 						</button>
-						<div v-if="autoDeletePromptOpen"
-							class="absolute right-0 top-full z-40 mt-1 flex items-center gap-2 whitespace-nowrap rounded border border-slate-700 bg-[#161616] px-2 py-1.5 text-xs shadow-lg">
-							<span class="font-medium text-slate-200">Delete auto?</span>
-							<button type="button"
-								class="rounded px-2 py-0.5 font-medium text-slate-300 transition hover:bg-slate-700 hover:text-white"
-								@click="autoDeletePromptOpen = false">
-								Cancel
-							</button>
-							<button type="button"
-								class="rounded bg-rose-600/80 px-2 py-0.5 font-medium text-white transition hover:bg-rose-500"
-								@click="confirmDeleteAutoDrawings">
-								Delete
-							</button>
-						</div>
+						<ConfirmDeleteDialog v-if="autoDeletePromptOpen"
+							message="Delete auto?"
+							class="absolute right-0 top-full z-40 mt-1"
+							@confirm="confirmDeleteAutoDrawings"
+							@cancel="autoDeletePromptOpen = false"
+						/>
 					</div>
 				</div>
 				<span v-if="autoError" role="alert" class="max-w-32 truncate text-[10px] text-rose-300"
@@ -404,20 +397,12 @@ onBeforeUnmount(() => {
 						:aria-expanded="clearPromptOpen" @click="clearPromptOpen = !clearPromptOpen">
 						<Trash2 class="h-3.5 w-3.5" />
 					</button>
-					<div v-if="clearPromptOpen"
-						class="absolute right-0 top-full z-40 mt-1 flex items-center gap-2 whitespace-nowrap rounded border border-slate-700 bg-[#161616] px-2 py-1.5 text-xs shadow-lg">
-						<span class="font-medium text-slate-200">Clear?</span>
-						<button type="button"
-							class="rounded bg-rose-600/80 px-2 py-0.5 font-medium text-white transition hover:bg-rose-500"
-							@click="confirmClearDrawings">
-							Yes
-						</button>
-						<button type="button"
-							class="rounded px-2 py-0.5 font-medium text-slate-300 transition hover:bg-slate-700 hover:text-white"
-							@click="clearPromptOpen = false">
-							No
-						</button>
-					</div>
+					<ConfirmDeleteDialog v-if="clearPromptOpen"
+						message="Clear?"
+						class="absolute right-0 top-full z-40 mt-1"
+						@confirm="confirmClearDrawings"
+						@cancel="clearPromptOpen = false"
+					/>
 				</div>
 
 				<button type="button" title="Send chart screenshot to Telegram" aria-label="Send chart screenshot to Telegram"
