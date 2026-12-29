@@ -96,6 +96,16 @@ function handleBuySellSetupNavigation(symbol: string, timeframe: Timeframe) {
 	activeTimeframe.value = timeframe;
 }
 
+function handleDeleteBuySellSetup(setup: DrawingObject) {
+	const remaining = manualDrawings.value.filter((drawing) => drawing.id !== setup.id);
+	manualDrawings.value = remaining;
+	const manualItems = remaining.filter(
+		(drawing) => drawing.source !== 'auto' && drawing.kind !== 'trend'
+	);
+	saveDrawingsForSymbol(setup.symbol, manualItems);
+	refreshBuySellSetups();
+}
+
 const autoEnabled = ref<boolean>(loadGlobalAutoEnabled());
 
 function readAutoState(symbol: string): AutoMarkupState {
@@ -144,6 +154,9 @@ const candleError = ref<string | null>(null);
 const contractError = ref<string | null>(null);
 
 const activeSymbolLabel = computed(() => toDisplaySymbol(activeSymbol.value));
+const activeTickSize = computed(() =>
+	symbols.value.find((item) => item.symbol === activeSymbol.value)?.tickSize ?? null
+);
 const activeAlertSymbols = computed(() => [
 	...new Set(
 		alerts.value
@@ -831,7 +844,7 @@ onBeforeUnmount(() => {
 		<main class="grid min-h-0 flex-1 grid-cols-1 gap-2.5 md:grid-cols-[1fr_180px]">
 			<section class="flex h-full min-h-0 flex-col">
 				<ChartStage ref="chartStageRef" :candles="candles" :latest-candle="latestCandle" :loading="loadingCandles" :error="candleError"
-					:symbol="activeSymbol" :timeframe="activeTimeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :fractals-visible="fractalsVisible" :drawings="chartDrawings"
+					:symbol="activeSymbol" :timeframe="activeTimeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :tick-size="activeTickSize" :fractals-visible="fractalsVisible" :drawings="chartDrawings"
 					:active-preset="activePreset" :alerts="alerts" :alert-placing="alertPlacing" @save-preset="handleSavePreset"
 					@update:drawings="handleDrawingsUpdate" @clear-tool="activeTool = 'none'" @create-alert="handleCreateAlert"
 					@update-alert-price="handleUpdateAlertPrice" @delete-alert="deleteAlertById"
@@ -846,7 +859,7 @@ onBeforeUnmount(() => {
 		</main>
 
 		<BottomFooter :setups="buySellSetups" :triggered-setup-ids="triggeredBuySellIds"
-			@navigate="handleBuySellSetupNavigation" />
+			@navigate="handleBuySellSetupNavigation" @delete="handleDeleteBuySellSetup" />
 
 		<AlertTriggeredModal :events="triggeredAlerts" @dismiss="deleteAlertById" />
 	</div>

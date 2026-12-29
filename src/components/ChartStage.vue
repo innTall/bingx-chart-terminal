@@ -65,6 +65,7 @@ const props = defineProps<{
 	alerts: readonly PriceAlert[];
 	alertPlacing: boolean;
 	fractalsVisible: boolean;
+	tickSize?: number | null;
 	fractalMarkerSize?: number;
 	fractalMarkerColor?: string;
 }>();
@@ -454,7 +455,7 @@ onBeforeUnmount(() => {
 		<div ref="containerRef" class="h-full min-h-0 w-full flex-1" />
 
 		<ChartDrawingsOverlay ref="drawingsOverlayRef" :chart="chartRef" :series="seriesRef" :candles="candles"
-			:symbol="symbol" :timeframe="timeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :drawings="drawings"
+			:symbol="symbol" :timeframe="timeframe" :active-tool="activeTool" :magnet-enabled="magnetEnabled" :tick-size="tickSize" :drawings="drawings"
 			:active-preset="activePreset ?? null" @save-preset="emit('save-preset', $event)"
 			@update:drawings="emit('update:drawings', $event)" @clear-tool="emit('clear-tool')" />
 	

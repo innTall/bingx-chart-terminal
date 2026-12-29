@@ -40,7 +40,7 @@ import {
 } from '../utils/drawingGeometry';
 import { updateDrawingForDrag, type DragMode } from '../utils/drawingDrag';
 import { clampBuySellTp1Price } from '../utils/buySellPrices';
-import { formatCompactPrice } from '../utils/priceFormatting';
+import { formatInstrumentPrice } from '../utils/priceFormatting';
 
 const props = defineProps<{
 	chart: IChartApi | null;
@@ -51,6 +51,7 @@ const props = defineProps<{
 	activeTool: DrawingToolType;
 	magnetEnabled: boolean;
 	drawings: readonly DrawingObject[];
+	tickSize?: number | null;
 	activePreset?: DrawingPreset | null;
 }>();
 
@@ -243,7 +244,7 @@ function xToTime(x: number): UTCTimestamp | null {
 }
 
 function formatPositionPrice(price: number): string {
-	return formatCompactPrice(price);
+	return formatInstrumentPrice(price, props.tickSize, props.candles[props.candles.length - 1]?.close ?? price);
 }
 
 function formatPositionLevelLabel(label: 'TP' | 'TP1' | 'SL', price: number, entry: number): string {
@@ -1004,6 +1005,40 @@ const computedShapes = computed<ProjectedDrawing[]>(() => {
 		buySellStartX: getBuySellX,
 	});
 });
+
+watch(
+	() => {
+		const lastCandle = props.candles[props.candles.length - 1];
+		return lastCandle ? `${lastCandle.time}:${props.timeframe}:${props.candles.length}` : '';
+	},
+	() => {
+		const lastCandle = props.candles[props.candles.length - 1];
+		if (!lastCandle) return;
+		const timeframeSeconds = TIMEFRAME_SECONDS[props.timeframe];
+		const targetStartTime = (lastCandle.time + timeframeSeconds * 2) as UTCTimestamp;
+		let changed = false;
+		const nextDrawings = props.drawings.map((drawing) => {
+			if (
+				drawing.kind !== 'buy_sell' ||
+				drawing.sourceTimeframe !== props.timeframe ||
+				Number(drawing.start.time) === Number(targetStartTime)
+			) {
+				return drawing;
+			}
+			changed = true;
+			return {
+				...drawing,
+				start: { ...drawing.start, time: targetStartTime },
+				end: {
+					...(drawing.end ?? drawing.start),
+					time: (Number(targetStartTime) + timeframeSeconds * 10) as UTCTimestamp,
+				},
+			};
+		});
+		if (changed) emit('update:drawings', nextDrawings as DrawingObject[]);
+	},
+	{ immediate: true }
+);
 
 function normalizeInstrumentPrice(price: number, tickSize?: number): number {
 	if (tickSize !== undefined && Number.isFinite(tickSize) && tickSize > 0) {

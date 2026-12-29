@@ -7,6 +7,7 @@ import {
 	type WatchlistMarkerColor,
 } from '../services/storage/terminalStorage';
 import { normalizeBingxPerpetualSymbol } from '../config/watchlist';
+import { formatInstrumentPrice } from '../utils/priceFormatting';
 
 export type MarkerColor = 'none' | 'green' | 'yellow' | 'red' | 'white';
 export type SymbolSortMode = 'default' | 'symbol-asc' | 'symbol-desc';
@@ -266,7 +267,7 @@ onBeforeUnmount(() => {
 							</span>
 						</span>
 						<span class="ml-1 shrink-0 font-mono text-[11px] text-slate-400">
-							{{ item.price !== null ? item.price : '—' }}
+							{{ item.price !== null ? formatInstrumentPrice(item.price, item.tickSize, item.price) : '—' }}
 						</span>
 					</button>
 					<button type="button" title="Remove symbol" :disabled="activeSymbol === item.symbol"

@@ -66,10 +66,10 @@ function getLocalCoords(event: PointerEvent): { x: number; y: number } | null {
 	};
 }
 
-function findNearestFractalPrice(coords: { x: number; y: number }): number | null {
+function findNearestFractal(coords: { x: number; y: number }): { time: UTCTimestamp; price: number } | null {
 	if (!props.chart) return null;
-	let bestPrice: number | null = null;
-	let bestDistance = 8;
+	let best: { time: UTCTimestamp; price: number } | null = null;
+	let bestDistance = 16;
 	for (const fractal of calculateFractals(props.candles)) {
 		const x = props.chart.timeScale().timeToCoordinate(fractal.time as UTCTimestamp);
 		const y = priceToY(fractal.price);
@@ -79,10 +79,10 @@ function findNearestFractalPrice(coords: { x: number; y: number }): number | nul
 		const distance = Math.sqrt(dx * dx + dy * dy);
 		if (distance < bestDistance) {
 			bestDistance = distance;
-			bestPrice = fractal.price;
+			best = { time: fractal.time as UTCTimestamp, price: fractal.price };
 		}
 	}
-	return bestPrice;
+	return best;
 }
 
 function syncChartCrosshair(event: PointerEvent) {
@@ -96,8 +96,12 @@ function syncChartCrosshair(event: PointerEvent) {
 	const chartTime = coordinateToChartTime(props.chart, coords.x);
 	if (rawPrice === null || chartTime === null) return;
 
-	const snappedPrice = props.alertPlacing ? findNearestFractalPrice(coords) : null;
-	props.chart.setCrosshairPosition(snappedPrice ?? rawPrice, chartTime, props.series);
+	const snapped = props.alertPlacing ? findNearestFractal(coords) : null;
+	props.chart.setCrosshairPosition(
+		snapped?.price ?? rawPrice,
+		snapped?.time ?? chartTime,
+		props.series
+	);
 }
 
 function clearChartCrosshair() {
@@ -113,7 +117,8 @@ function handleSvgPointerDown(event: PointerEvent) {
 
 	const rawPrice = yToPrice(coords.y);
 	if (rawPrice === null) return;
-	const price = findNearestFractalPrice(coords) ?? rawPrice;
+	const fractal = findNearestFractal(coords);
+	const price = fractal?.price ?? rawPrice;
 
 	emit('create-alert', price);
 	emit('clear-alert-placing');
@@ -135,8 +140,9 @@ function handleSvgPointerMove(event: PointerEvent) {
 	const coords = getLocalCoords(event);
 	if (!coords) return;
 
-	const nextPrice = yToPrice(coords.y);
-	if (nextPrice === null) return;
+	const rawPrice = yToPrice(coords.y);
+	if (rawPrice === null) return;
+	const nextPrice = findNearestFractal(coords)?.price ?? rawPrice;
 
 	emit('update-alert-price', { id: draggingAlertId, price: nextPrice });
 	bumpRender();
