@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Camera, Bell, ChevronDown, Magnet, Square, Trash2 } from 'lucide-vue-next';
+import { Camera, Bell, ChartNoAxesCombined, ChevronDown, Magnet, Square, Trash2 } from 'lucide-vue-next';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { TIMEFRAMES, type Timeframe } from '../config/watchlist';
 import type { DrawingKind, DrawingPreset } from '../types/drawings';
@@ -217,11 +217,8 @@ onBeforeUnmount(() => {
 								<circle cx="3.25" cy="12.25" r="1.75" fill="currentColor" />
 								<circle cx="12.75" cy="3.75" r="1.75" fill="currentColor" />
 							</svg>
-							<svg v-else-if="tool.kind === 'trend'" aria-hidden="true" viewBox="0 0 16 16" fill="none">
-								<path d="M2.5 12.5 13.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-								<path d="M8 8v3" stroke="currentColor" stroke-width="1" stroke-linecap="round" />
-								<circle cx="8" cy="8" r="1.25" fill="currentColor" />
-							</svg>
+							<ChartNoAxesCombined v-else-if="tool.kind === 'trend'" aria-hidden="true"
+								class="h-3.5 w-3.5"/>
 							<svg v-else-if="tool.kind === 'ray'" aria-hidden="true" viewBox="0 0 16 16"
 								class="h-3.5 w-3.5" fill="none">
 								<path d="M3.5 8h10" stroke="currentColor" stroke-width="1.5" />

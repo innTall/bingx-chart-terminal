@@ -10,6 +10,7 @@ import FiboDrawing from './drawings/FiboDrawing.vue';
 import BuySellDrawing from './drawings/BuySellDrawing.vue';
 import TrendDrawing from './drawings/TrendDrawing.vue';
 import DrawingStyleToolbar from './drawings/DrawingStyleToolbar.vue';
+import ConfirmDeleteDialog from './ConfirmDeleteDialog.vue';
 import {
 	DEFAULT_DRAWING_STYLE,
 	type DrawingKind,
@@ -69,6 +70,10 @@ const focusedId = ref<string | null>(null);
 const buySellResizeGuideY = ref<number | null>(null);
 const buySellResizeGuideX = ref<number | null>(null);
 const pendingTrendStart = ref<PriceTimePoint | null>(null);
+const pendingBuySellReplacement = ref<{
+	point: PriceTimePoint;
+	side: 'buy' | 'sell';
+} | null>(null);
 const pendingFiboStart = ref<{
 	point: PriceTimePoint;
 	direction: FiboDirection;
@@ -379,6 +384,59 @@ function manualDrawingCount(): number {
 	return props.drawings.filter((drawing) => drawing.source !== 'auto').length;
 }
 
+function createBuySellDrawing(
+	point: PriceTimePoint,
+	side: 'buy' | 'sell',
+	replacing = false
+) {
+	if (!replacing && manualDrawingCount() >= 20) return;
+
+	const range = point.price * 0.01;
+	const timeframeSeconds = TIMEFRAME_SECONDS[props.timeframe];
+	const lastCandle = props.candles[props.candles.length - 1];
+	const targetPrice = side === 'buy' ? point.price + range : point.price - range;
+	const stopPrice = side === 'buy' ? point.price - range : point.price + range;
+	const start = {
+		...point,
+		time: (lastCandle
+			? lastCandle.time + timeframeSeconds * 2
+			: Number(point.time)) as UTCTimestamp,
+	};
+	const id = `buy_sell_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+	const position: DrawingObject = {
+		id,
+		symbol: props.symbol,
+		kind: 'buy_sell',
+		side,
+		start,
+		end: {
+			time: (Number(start.time) + timeframeSeconds * 10) as UTCTimestamp,
+			price: start.price,
+		},
+		targetPrice,
+		tp1Price: (start.price + targetPrice) / 2,
+		stopPrice,
+		sourceTimeframe: props.timeframe,
+		style: { ...DEFAULT_DRAWING_STYLE, label: side === 'buy' ? 'Buy' : 'Sell' },
+	};
+	selectedId.value = id;
+	focusedId.value = null;
+	clearMagnetTarget();
+	commitDrawings([
+		...props.drawings.filter(
+			(drawing) => drawing.kind !== 'buy_sell' || drawing.symbol !== props.symbol
+		),
+		position,
+	]);
+	emit('clear-tool');
+}
+
+function confirmBuySellReplacement() {
+	const pending = pendingBuySellReplacement.value;
+	pendingBuySellReplacement.value = null;
+	if (pending) createBuySellDrawing(pending.point, pending.side, true);
+}
+
 function handleOverlayPointerDown(event: PointerEvent) {
 	if (event.button !== 0) return;
 	if (props.activeTool === 'none') return;
@@ -393,49 +451,15 @@ function handleOverlayPointerDown(event: PointerEvent) {
 	if (!point) return;
 
 	if (isPositionTool) {
-		const existingPosition = props.drawings.some((drawing) => drawing.kind === 'buy_sell');
-		if (existingPosition && !window.confirm('Replace the existing Buy/Sell setup?')) return;
-		if (!existingPosition && manualDrawingCount() >= 20) return;
-
 		const side = props.activeTool === 'position-buy' ? 'buy' : 'sell';
-		const range = point.price * 0.01;
-		const timeframeSeconds = TIMEFRAME_SECONDS[props.timeframe];
-		const lastCandle = props.candles[props.candles.length - 1];
-		const targetPrice = side === 'buy' ? point.price + range : point.price - range;
-		const stopPrice = side === 'buy' ? point.price - range : point.price + range;
-		const start = {
-			...point,
-			time: (lastCandle
-				? lastCandle.time + timeframeSeconds * 2
-				: Number(point.time)) as UTCTimestamp,
-		};
-		const id = `buy_sell_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-		const position: DrawingObject = {
-			id,
-			symbol: props.symbol,
-			kind: 'buy_sell',
-			side,
-			start,
-			end: {
-				time: (Number(start.time) + timeframeSeconds * 10) as UTCTimestamp,
-				price: start.price,
-			},
-			targetPrice,
-			tp1Price: (start.price + targetPrice) / 2,
-			stopPrice,
-			sourceTimeframe: props.timeframe,
-			style: { ...DEFAULT_DRAWING_STYLE, label: side === 'buy' ? 'Buy' : 'Sell' },
-		};
-		selectedId.value = id;
-		focusedId.value = null;
-		clearMagnetTarget();
-		commitDrawings([
-			...props.drawings.filter(
-				(drawing) => drawing.kind !== 'buy_sell' || drawing.symbol !== props.symbol
-			),
-			position,
-		]);
-		emit('clear-tool');
+		const existingPosition = props.drawings.some(
+			(drawing) => drawing.kind === 'buy_sell' && drawing.symbol === props.symbol
+		);
+		if (existingPosition) {
+			pendingBuySellReplacement.value = { point, side };
+			return;
+		}
+		createBuySellDrawing(point, side);
 		return;
 	}
 
@@ -1101,6 +1125,7 @@ watch(
 watch(
 	() => props.activeTool,
 	(tool) => {
+		pendingBuySellReplacement.value = null;
 		if (tool !== 'none') {
 			focusedId.value = null;
 			clearMagnetTarget();
@@ -1108,8 +1133,16 @@ watch(
 	}
 );
 
+watch(
+	() => [props.symbol, props.timeframe],
+	() => {
+		pendingBuySellReplacement.value = null;
+	}
+);
+
 function handleDocumentKeyDown(event: KeyboardEvent) {
 	if (event.key === 'Escape') {
+		pendingBuySellReplacement.value = null;
 		selectedId.value = null;
 		focusedId.value = null;
 		dragState = { type: 'none' };
@@ -1141,6 +1174,14 @@ onBeforeUnmount(() => {
 
 <template>
 	<div class="pointer-events-none absolute inset-0 z-10">
+		<div v-if="pendingBuySellReplacement"
+			class="pointer-events-auto absolute inset-0 z-30 flex items-start justify-center bg-black/20 pt-3">
+			<ConfirmDeleteDialog
+				message="Replace the existing Buy/Sell setup?"
+				@confirm="confirmBuySellReplacement"
+				@cancel="pendingBuySellReplacement = null"
+			/>
+		</div>
 		<!-- Компактная панель свойств выбранного элемента -->
 		<DrawingStyleToolbar v-if="selectedDrawing" :drawing="selectedDrawing" @update-style="updateSelectedStyle"
 			@save-preset="saveSelectedAsPreset" @delete="deleteSelected" />

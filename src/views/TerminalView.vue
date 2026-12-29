@@ -97,12 +97,21 @@ function handleBuySellSetupNavigation(symbol: string, timeframe: Timeframe) {
 }
 
 function handleDeleteBuySellSetup(setup: DrawingObject) {
-	const remaining = manualDrawings.value.filter((drawing) => drawing.id !== setup.id);
-	manualDrawings.value = remaining;
+	const targetSymbol = setup.symbol;
+	const drawings =
+		targetSymbol === activeSymbol.value
+			? manualDrawings.value
+			: loadDrawingsForSymbol(targetSymbol);
+	const remaining = drawings.filter(
+		(drawing) => drawing.id !== setup.id || drawing.kind !== 'buy_sell'
+	);
+	if (targetSymbol === activeSymbol.value) {
+		manualDrawings.value = remaining;
+	}
 	const manualItems = remaining.filter(
 		(drawing) => drawing.source !== 'auto' && drawing.kind !== 'trend'
 	);
-	saveDrawingsForSymbol(setup.symbol, manualItems);
+	saveDrawingsForSymbol(targetSymbol, manualItems);
 	refreshBuySellSetups();
 }
 

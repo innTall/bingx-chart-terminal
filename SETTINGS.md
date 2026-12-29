@@ -12,7 +12,7 @@ and `vite.config.ts`. Values saved by the user may override the listed defaults.
 | `src/services/autoKeyLevels.ts` | Calculated timeframes and history | `1d` and `4h`; up to `500` candles each | Evaluates closed candles and three-candle fractals. Only 4h levels are restricted to the strict interior of the daily FH/FL corridor, and 4h levels cannot share a tick-normalized price with a daily level. |
 | `src/services/autoKeyLevels.ts` | Contract tick size | BingX contract `tickSize`, then `priceTick`, then `pricePrecision` | Used to normalize prices and to detect a breakout at one or more ticks beyond an FH/FL. Calculation fails with a visible error if the contract has no usable tick size. |
 | `src/services/autoKeyLevels.ts` | Key-level rays | White `#f8fafc`, dotted; `1d` `3 px`, `4h` `2 px` | Labels are `H 1d A`, `L 1d A`, `H 4h A`, or `L 4h A`. Only unraided levels remain rays. |
-| `src/services/autoKeyLevels.ts` | Raid segments | Yellow `#eab308`, dotted; `1d` `3 px`, `4h` `2 px` | Labels are `Raid 1d A` / `Raid 4h A`. At most the latest cycle-bounded breakout is kept for each side and timeframe; 1d raids take priority over same-price 4h raids. Closed candles determine fractals, while wick breakouts use a one-tick threshold; segments start at the fractal anchor and extend one timeframe candle beyond the breakout candle. |
+| `src/services/autoKeyLevels.ts` | Raid segments | Yellow `#eab308`, dotted; `1d` `3 px`, `4h` `2 px` | Labels are `Raid 1d A` / `Raid 4h A`. Keeps the latest cycle-bounded breakout per `direction` (`high` / `low`) and timeframe; overlap keys are tick-normalized price plus `direction`, so `1d` takes priority over matching `4h` Raids while opposite directions remain distinct. No `reRaid` / `raidKind` metadata is used. Closed candles determine fractals; wick breakouts use a one-tick threshold, and segments start at the fractal anchor and extend one timeframe candle beyond the breakout candle. |
 | `src/components/WatchlistPanel.vue` | Auto controls | `Auto`, `Update`, trash + `A` | Compact confirmation precedes deletion of auto drawings for the active symbol. |
 | `src/components/TopHeader.vue` | Auto control errors | Inline alert text | Storage or calculation errors are shown beside the Auto controls. |
 
@@ -37,10 +37,16 @@ and `vite.config.ts`. Values saved by the user may override the listed defaults.
 | `src/types/drawings.ts` | Default drawing style | `#f59e0b`, `1.5 px`, empty label | Default for manual drawings unless a tool or preset provides another style. |
 | `src/types/drawings.ts` | Drawing colors | `#f59e0b`, `#38bdf8`, `#22c55e`, `#f43f5e`, `#a855f7`, `#e2e8f0` | Colors offered by the drawing style toolbar. |
 | `src/types/drawings.ts` | Drawing widths | `1`, `1.5`, `2`, `3 px` | Width choices in the drawing style toolbar. |
-| `src/services/storage/drawingsStorage.ts` | Manual drawing storage | Local-storage prefix `rm_chart:drawings:v1:`; max `20` objects per symbol | Stores manual drawings only. Auto drawings are filtered from both load and save paths. |
+| `src/services/storage/drawingsStorage.ts` | Manual and Buy/Sell drawing storage | Local-storage prefix `rm_chart:drawings:v1:`; max `20` objects per symbol | Stores manual drawings, including Buy/Sell positions. Auto drawings are filtered from both load and save paths. |
+| `src/components/ChartDrawingsOverlay.vue` | Buy/Sell defaults | Entry at click price; target and stop `1%` from entry; initial `TP1` midpoint | Buy target is above entry and stop below; Sell reverses those levels. |
+| `src/components/ChartDrawingsOverlay.vue` | Buy/Sell auto-shift and span | Start at `lastCandle.time + 2 * timeframeSeconds`; end `10 * timeframeSeconds` after start | The start is shifted forward with the latest candle; the position is rendered `132 px` wide. |
+| `src/utils/buySellPrices.ts` | `clampBuySellTp1Price` | Strictly between entry and target; otherwise midpoint | Used to normalize an invalid or out-of-range `TP1` value. |
+| `src/utils/drawingGeometry.ts` | `calculateWeightedRiskReward` | `(0.5 * tp1Pct + 0.5 * tpPct) / slPct` | Buy/Sell entry label displays the weighted risk/reward ratio to one decimal place; invalid or zero stop distance returns `null`. |
+| `src/utils/priceFormatting.ts` | Buy/Sell instrument prices | `formatInstrumentPrice`; precision from `tickSize` (up to `12` decimals) or reference price (up to `5`) | Used for Buy/Sell level labels; prices are rounded to tick size when available. |
 | `src/components/ChartDrawingsOverlay.vue` | Manual-level suppression | Render-time price equality only (`=== 0` delta after tick normalization) | Does not modify stored drawings. Buy/Sell, Fibo, tilted drawings, and custom-labeled drawings are exempt. |
 | `src/components/ChartDrawingsOverlay.vue` | Overlay synchronization | `120 ms` | Refresh interval for projected drawings while the chart is moving or resizing. |
 | `src/components/ChartAlertsOverlay.vue` | Alert overlay synchronization | `150 ms` | Refresh interval for alert-line projection. |
+| `src/components/ChartAlertsOverlay.vue` | Alarm fractal snapping | Nearest fractal within `16 px` Euclidean distance | Alert placement and line dragging snap to a nearby fractal; otherwise use the pointer price. |
 | `src/services/storage/alertsStorage.ts` | Per-symbol alert limit | `20` | Maximum saved alerts per symbol. Alert storage is separate from drawing and Auto layers. |
 
 ## Session, Local Storage, and UI
@@ -54,10 +60,13 @@ and `vite.config.ts`. Values saved by the user may override the listed defaults.
 | `src/services/storage/presetsStorage.ts` | Drawing presets | `rm_chart:drawing_presets:v2` | Local-storage key for user drawing presets. |
 | `src/services/storage/alertsStorage.ts` | Alert keys | `rm_chart:alerts:v1:` and `rm_chart:triggered_alert_events:v1` | Per-symbol alert prefix and triggered-event storage key. |
 | `src/components/WatchlistPanel.vue` | Watchlist sort and markers | BTC / ETH / SOL pinned; marker cycle `none`, `green`, `yellow`, `red`, `white` | Remaining symbols sort alphabetically; markers are persisted per symbol. |
+| `src/components/BottomFooter.vue` | Buy/Sell setup badges | Symbol and `sourceTimeframe`; Buy green, Sell red | Clicking navigates to the setup; triggered setups use a side-colored background, and each badge offers deletion. |
+| `src/components/ConfirmDeleteDialog.vue` | Shared delete confirmation | `Yes` / `No` buttons | Shared inline confirmation used by `TopHeader.vue`, `BottomFooter.vue`, and `ChartDrawingsOverlay.vue`. |
+| `src/components/TopHeader.vue` | `TOOL_CONFIG` toolbar tools | `Segment`, `Trend`, `Ray`, `Rectangle` | Configured labels for drawing toolbar tools; Buy/Sell and Fibo tools are separate controls. |
 | `src/views/TerminalView.vue` | Watchlist and alert price refresh | `5000 ms` each | Refreshes Watchlist prices and checks active-alert symbols. |
 | `src/views/TerminalView.vue` | Live candle stream | Poll interval `2500 ms`; request limit `3` candles | Current chart live-candle refresh configuration. |
 | `src/views/TerminalView.vue` | Screenshot status toast | `3500 ms` | Duration before the screenshot status notification is cleared. |
-| `src/components/TopHeader.vue` | Delete confirmations | Inline confirmation; Escape closes | Used for manual drawings and active-symbol Auto drawings. No browser modal is used for Delete A. |
+| `src/components/TopHeader.vue` | Delete confirmations | Shared `ConfirmDeleteDialog`; Escape closes TopHeader prompts | Used for manual drawing and active-symbol Auto deletion; Buy/Sell replacement and footer setup deletion also use the shared component. |
 
 ## Development Server
 

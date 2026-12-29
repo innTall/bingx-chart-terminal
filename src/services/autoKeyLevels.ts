@@ -131,19 +131,6 @@ function isAutoDrawing(value: unknown, symbol: string): value is DrawingObject {
 		return false;
 	}
 	if (
-		value.autoMetadata.reRaid !== undefined &&
-		typeof value.autoMetadata.reRaid !== 'boolean'
-	) {
-		return false;
-	}
-	if (
-		value.autoMetadata.raidKind !== undefined &&
-		value.autoMetadata.raidKind !== 'raid' &&
-		value.autoMetadata.raidKind !== 're-raid'
-	) {
-		return false;
-	}
-	if (
 		value.autoMetadata.fractalTime !== undefined &&
 		(typeof value.autoMetadata.fractalTime !== 'number' ||
 			!Number.isFinite(value.autoMetadata.fractalTime))
@@ -200,7 +187,7 @@ export function loadAutoMarkupState(symbol: string): AutoMarkupState {
 	const fourHourRaids = selectCycleRaids(parsed.drawings, '4h').filter(
 		(raid) =>
 			!dailyRaids.some((dailyRaid) =>
-				raidsShareNormalizedPrice(dailyRaid, raid)
+				raidsShareNormalizedPriceAndDirection(dailyRaid, raid)
 			)
 	);
 	return {
@@ -407,10 +394,13 @@ function selectCycleRaids(
 	return [...latestRaidByDirection.values()];
 }
 
-function raidsShareNormalizedPrice(
+function raidsShareNormalizedPriceAndDirection(
 	dailyRaid: AutoRaidDrawing,
 	fourHourRaid: AutoRaidDrawing
 ): boolean {
+	if (dailyRaid.autoMetadata.direction !== fourHourRaid.autoMetadata.direction) {
+		return false;
+	}
 	const tickSize =
 		dailyRaid.autoMetadata.tickSize ?? fourHourRaid.autoMetadata.tickSize;
 	if (tickSize === undefined) {
@@ -739,15 +729,19 @@ export async function calculateAutoKeyLevels(
 		corridor,
 		forbiddenPrices
 	);
-	const dailyRaidPrices = new Set(
+	const dailyRaidKeys = new Set(
 		daily.drawings
 			.filter((drawing) => drawing.autoMetadata?.levelType === 'Raid')
-			.map((drawing) => normalizePrice(drawing.start.price, tickSize))
+			.map((drawing) =>
+				`${drawing.autoMetadata?.direction}:${normalizePrice(drawing.start.price, tickSize)}`
+			)
 	);
 	const fourHourDrawings = fourHour.drawings.filter(
 		(drawing) =>
 			drawing.autoMetadata?.levelType !== 'Raid' ||
-			!dailyRaidPrices.has(normalizePrice(drawing.start.price, tickSize))
+			!dailyRaidKeys.has(
+				`${drawing.autoMetadata.direction}:${normalizePrice(drawing.start.price, tickSize)}`
+			)
 	);
 
 	return {
